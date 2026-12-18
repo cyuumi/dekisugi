@@ -1,0 +1,548 @@
+"""Dekisugi module: core/yaml_config.py."""
+
+import json
+import os
+import re
+import threading
+import urllib.request
+import urllib.parse
+import urllib.error
+
+from dekisugi_app.common.constants import BASE_DIR, CONFIG_DIR, DEFAULT_TUN_BLOCK, _strip_bom
+
+_SECRET_CACHE_LOCK = threading.Lock()
+
+
+_SECRET_CACHE = {"path": "", "mtime_ns": -1, "size": -1, "value": ""}
+
+
+def get_provider_url_from_yaml(content, provider_name):
+    """Extract url from a named block under proxy-providers in YAML content."""
+    if not content or not provider_name:
+        return ""
+    block_indent = -1
+    header_prefix = provider_name + ":"
+    for line in content.splitlines():
+        if not line.strip():
+            continue
+        trim_start = line.lstrip(" \t")
+        if trim_start.startswith("#"):
+            continue
+        indent = len(line) - len(trim_start)
+        if block_indent < 0:
+            if trim_start.startswith(header_prefix):
+                rest = trim_start[len(header_prefix):].strip()
+                if not rest or rest.startswith("#"):
+                    block_indent = indent
+        else:
+            if indent <= block_indent:
+                break
+            if re.match(r'^url\s*:', trim_start):
+                val = trim_start.split(":", 1)[1].strip()
+                if not val or val.startswith("#"):
+                    return ""
+                if val.startswith('"'):
+                    m = re.match(r'^"([^"]*)"', val)
+                    return (m.group(1) if m else val.strip('"')).strip()
+                if val.startswith("'"):
+                    m = re.match(r"^'([^']*)'", val)
+                    return (m.group(1) if m else val.strip("'")).strip()
+                return re.sub(r'\s+#.*$', '', val).strip()
+    return ""
+
+
+def extract_subscription_urls(content):
+    """Read 1.Main, 2.Back, 3.Extra URLs from config.yaml (with legacy Chinese slot fallback)."""
+    u1 = get_provider_url_from_yaml(content, "1.Main") or get_provider_url_from_yaml(content, "1.主要地址")
+    u2 = get_provider_url_from_yaml(content, "2.Back") or get_provider_url_from_yaml(content, "2.备用地址")
+    u3 = get_provider_url_from_yaml(content, "3.Extra") or get_provider_url_from_yaml(content, "3.额外地址")
+    return [u1, u2, u3]
+
+
+def set_provider_url_in_yaml(content, provider_name, new_url):
+    """Update url inside a provider block in-place while preserving structure."""
+    if not content or not provider_name:
+        return content
+    nl = "\r\n" if "\r\n" in content else "\n"
+    esc = re.escape(provider_name)
+    provider_pat = r'(?m)^([ \t]*)' + esc + r':[^\r\n]*(?:\r?\n\1[ \t]+[^\r\n]*)*'
+    def repl_block(match):
+        block = match.group(0)
+        url_line_pat = r'(?m)^([ \t]+url:\s*)(?:"[^"\r\n]*"|\'[^\'\r\n]*\'|[^ \t\r\n#]+)?(.*)$'
+        if re.search(url_line_pat, block):
+            def repl_url(m):
+                p = m.group(1)
+                if not re.search(r'\s$', p):
+                    p += " "
+                s = m.group(2)
+                if s and not s.startswith(" "):
+                    s = " " + s
+                return f'{p}"{new_url}"{s}'
+            return re.sub(url_line_pat, repl_url, block, count=1)
+        m_ind = re.search(r'(?m)\r?\n([ \t]+)\S', block)
+        indent = m_ind.group(1) if m_ind else "    "
+        return f'{block}{nl}{indent}url: "{new_url}"'
+    return re.sub(provider_pat, repl_block, content)
+
+
+def set_provider_additional_prefix(content, provider_name, new_prefix):
+    """Update or restore override.additional-prefix inside a proxy-provider block."""
+    if not content or not provider_name:
+        return content
+    nl = "\r\n" if "\r\n" in content else "\n"
+    esc = re.escape(provider_name)
+    escaped_prefix = (new_prefix or "").replace("\\", "\\\\").replace('"', '\\"')
+    provider_pat = r'(?m)^([ \t]*)' + esc + r':[^\r\n]*(?:\r?\n\1[ \t]+[^\r\n]*)*'
+
+    def repl_block(match):
+        block = match.group(0)
+        prefix_pat = r'(?m)^([ \t]+additional-prefix:[ \t]*)(?:"[^"\r\n]*"|\'[^\'\r\n]*\'|[^ \t\r\n#]+)?([^\r\n]*)(?=\r?$)'
+        if re.search(prefix_pat, block):
+            def repl_pref(m):
+                key_part = m.group(1)
+                if not key_part.endswith((" ", "\t")):
+                    key_part += " "
+                suffix = m.group(2)
+                if suffix and not suffix.startswith((" ", "\t")):
+                    suffix = " " + suffix
+                return f'{key_part}"{escaped_prefix}"{suffix}'
+            return re.sub(prefix_pat, repl_pref, block, count=1)
+        if not escaped_prefix:
+            return block
+        override_pat = r'(?m)^([ \t]+)override:[ \t]*([^\r\n]*)(?=\r?$)'
+        ov_m = re.search(override_pat, block)
+        if ov_m:
+            ov_rest = ov_m.group(2).strip()
+            if not ov_rest or ov_rest.startswith("#"):
+                ov_indent = ov_m.group(1)
+                return re.sub(
+                    override_pat,
+                    lambda m: f'{m.group(0)}{nl}{ov_indent}  additional-prefix: "{escaped_prefix}"',
+                    block,
+                    count=1,
+                )
+        m_ind = re.search(r'(?m)\r?\n([ \t]+)\S', block)
+        indent = m_ind.group(1) if m_ind else "    "
+        return f'{block}{nl}{indent}override:{nl}{indent}  additional-prefix: "{escaped_prefix}"'
+
+    return re.sub(provider_pat, repl_block, content)
+
+
+def set_subscription_slot_state(content, provider_name, prefix, url, show_group_labels=None):
+    """Apply subscription slot state for url, provider hidden, and per-provider group comments."""
+    clean_url = (url or "").strip()
+    if show_group_labels is None:
+        show_group_labels = bool(clean_url)
+    content = set_provider_url_in_yaml(content, provider_name, clean_url)
+    nl = "\r\n" if "\r\n" in content else "\n"
+    p_esc = re.escape(provider_name)
+    pref_esc = re.escape(prefix)
+
+    if not clean_url:
+        content = re.sub(r'(?m)(^[ \t]*' + p_esc + r':[ \t]*\r?\n)(?!^[ \t]*hidden: true\b)', r'\g<1>    hidden: true' + nl, content)
+    else:
+        content = re.sub(r'(?m)(^[ \t]*' + p_esc + r':[ \t]*\r?\n)^[ \t]*hidden: true\r?\n', r'\g<1>', content)
+
+    if not show_group_labels:
+        content = re.sub(r'(?m)(^[ \t]*- name: ' + pref_esc + r'[^\r\n]*\r?\n)(?!^[ \t]*hidden: true\b)', r'\g<1>    hidden: true' + nl, content)
+        content = re.sub(r'(?m)(^[ \t]*)(?:# *)*- (' + pref_esc + r'[^\r\n]*(?:\r?\n|$))', r'\g<1># - \g<2>', content)
+    else:
+        content = re.sub(r'(?m)(^[ \t]*- name: ' + pref_esc + r'[^\r\n]*\r?\n)^[ \t]*hidden: true\r?\n', r'\g<1>', content)
+        content = re.sub(r'(?m)(^[ \t]*)(?:# *)+- (' + pref_esc + r'[^\r\n]*(?:\r?\n|$))', r'\g<1>- \g<2>', content)
+    return content
+
+
+def apply_subscription_slots_state(content, url1, url2, url3):
+    """Apply all three enhanced-mode subscription slots together (hide 21 groups & prefixes when <=1 URL active)."""
+    u1 = (url1 or "").strip()
+    u2 = (url2 or "").strip()
+    u3 = (url3 or "").strip()
+    active_count = (1 if u1 else 0) + (1 if u2 else 0) + (1 if u3 else 0)
+    show_multi = (active_count >= 2)
+
+    content = set_subscription_slot_state(content, "1.Main", "Main-", u1, show_multi and bool(u1))
+    content = set_subscription_slot_state(content, "2.Back", "Back-", u2, show_multi and bool(u2))
+    content = set_subscription_slot_state(content, "3.Extra", "Extra-", u3, show_multi and bool(u3))
+
+    content = set_provider_additional_prefix(content, "1.Main", "Main: " if show_multi else "")
+    content = set_provider_additional_prefix(content, "2.Back", "Back: " if show_multi else "")
+    content = set_provider_additional_prefix(content, "3.Extra", "Extra: " if show_multi else "")
+    return content
+
+
+def update_yaml_tun_enable(content, enable, settings=None):
+    """Update tun.enable boolean in YAML content (block or inline flow), inserting modern default tun block if absent."""
+    enable_str = "true" if enable else "false"
+    nl = "\r\n" if "\r\n" in content else "\n"
+    m_inline = re.search(r'(?m)^tun:[ \t]*\{([^\r\n]*)\}([ \t]*(?:#[^\r\n]*)?)(?=\r?$)', content)
+    if m_inline:
+        inner = m_inline.group(1)
+        trailing = m_inline.group(2) or ""
+        if re.search(r'(?i)\benable\s*:\s*(?:true|false)\b', inner):
+            new_inner = re.sub(
+                r'(?i)(\benable\s*:\s*)(?:true|false)\b',
+                r'\g<1>' + enable_str,
+                inner,
+                count=1,
+            )
+        else:
+            stripped = inner.strip()
+            new_inner = f"enable: {enable_str}, {stripped}" if stripped else f"enable: {enable_str}"
+        return content[:m_inline.start()] + f"tun: {{{new_inner}}}{trailing}" + content[m_inline.end():]
+    m = re.search(r'(?m)^tun:[ \t]*(?:#[^\r\n]*)?\r?\n((?:[ \t]+.*\r?\n?)*)', content)
+    if m:
+        tun_body = m.group(1)
+        if re.search(r'(?im)^([ \t]*enable:\s*)(true|false)\b', tun_body):
+            new_tun_body = re.sub(r'(?im)^([ \t]*enable:\s*)(true|false)\b', r'\g<1>' + enable_str, tun_body, count=1)
+            return content[:m.start()] + f"tun:{nl}" + new_tun_body + content[m.end():]
+        return content[:m.start()] + f"tun:{nl}  enable: {enable_str}{nl}" + tun_body + content[m.end():]
+    tun_block = (settings or {}).get("OriginalTun", "")
+    if not tun_block or ("192.168.0.0/16" in tun_block and "inet6-address" not in tun_block):
+        tun_block = DEFAULT_TUN_BLOCK
+    tun_block = re.sub(r'(?im)(^[ \t]*enable:\s*)(true|false)\b', r'\g<1>' + enable_str, tun_block)
+    return content.rstrip() + nl + nl + tun_block.strip().replace("\r\n", "\n").replace("\n", nl) + nl
+
+
+def save_subscription_urls_to_yaml(config_dir, urls):
+    """Save [url1, url2, url3] into config/config.yaml using 1.Main / 2.Back / 3.Extra."""
+    yaml_file = os.path.join(config_dir, "config.yaml")
+    if not os.path.exists(yaml_file):
+        return False
+    with open(yaml_file, "r", encoding="utf-8") as f:
+        content = f.read()
+    norm_urls = [(urls[i].strip() if i < len(urls) and urls[i] else "") for i in range(3)]
+    slots = [
+        ("1.Main", "1.主要地址"),
+        ("2.Back", "2.备用地址"),
+        ("3.Extra", "3.额外地址"),
+    ]
+    for i, (slot_name, legacy_name) in enumerate(slots):
+        url = norm_urls[i]
+        if slot_name not in content and legacy_name in content:
+            default_yaml = os.path.join(config_dir, "default.yaml")
+            if os.path.exists(default_yaml):
+                tun_m = re.search(r'(?m)^tun:\s*\r?\n((?:[ \t]+.*\r?\n?)*)', content)
+                saved_tun = bool(tun_m and re.search(r'(?im)^[ \t]*enable:\s*true\b', tun_m.group(1)))
+                with open(default_yaml, "r", encoding="utf-8") as df:
+                    content = df.read()
+                content = update_yaml_tun_enable(content, saved_tun)
+        if not url:
+            proxy_cache = os.path.join(config_dir, "proxies", f"{slot_name}.yaml")
+            if os.path.exists(proxy_cache):
+                try:
+                    os.remove(proxy_cache)
+                except Exception:
+                    pass
+    content = apply_subscription_slots_state(content, norm_urls[0], norm_urls[1], norm_urls[2])
+    with open(yaml_file, "w", encoding="utf-8", newline="\n") as f:
+        f.write(content.replace("\r\n", "\n"))
+    return True
+
+
+def is_valid_http_url(url, allow_local_http=True):
+    if not url:
+        return False
+    try:
+        parsed = urllib.parse.urlparse(url.strip())
+        if parsed.scheme in ("http", "https") and bool(parsed.netloc):
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def validate_native_clash_yaml(raw_content):
+    """Return (ok, error_reason) rejecting empty, HTML, plain URI lists, or Base64 blobs."""
+    if not raw_content or not raw_content.strip():
+        return False, "配置内容为空，无法作为原生 Clash 配置使用。\nConfiguration content is empty."
+    trimmed = _strip_bom(raw_content).strip()
+    if len(trimmed) < 20:
+        return False, "下载内容过短（不足 20 字节），不是有效的 Clash 配置文件。\nDownloaded content is too short (< 20 bytes) to be a valid Clash YAML."
+    if re.search(r'(?is)^\s*(?:<!doctype|<html\b|<head\b|<title\b|<script\b)|<html[\s>]', trimmed):
+        return False, "订阅链接返回了网页拦截或错误页 (HTML)，请检查链接有效性或网络环境。\nThe subscription URL returned an HTML page instead of a Clash YAML config."
+    if re.search(r'(?im)^\s*(?:vmess|vless|ss|ssr|trojan|hy2|hysteria2|tuic)://', trimmed):
+        return False, "该链接返回的是明文节点列表而非完整 Clash YAML，原生模式仅支持 Clash YAML 配置文件。\nPlain node links are not supported; Original Mode requires a full Clash YAML config."
+    has_sections = re.search(r'(?m)^(?:proxies|proxy-providers|proxy-groups)[ \t]*:(?:[ \t#]|$|\r)', trimmed)
+    if not has_sections:
+        compact = re.sub(r'\s+', '', trimmed)
+        if len(compact) >= 16 and re.match(r'^[A-Za-z0-9+/=_-]+$', compact):
+            return False, "该链接返回的是通用 Base64 节点订阅而非 Clash YAML 配置！请使用 Clash 转换参数或使用增强模式。\nBase64 subscription detected; Original Mode requires a full Clash YAML config."
+        return False, "下载内容缺少有效的 proxies / proxy-providers / proxy-groups 段，不是有效的 Clash YAML 配置。\nMissing valid proxies, proxy-providers, or proxy-groups sections."
+    return True, ""
+
+
+def sanitize_native_clash_yaml(raw_content):
+    """Strip conflicting top-level blocks/keys (matching CoreLifecycleEngine.SanitizeNativeClashYaml)."""
+    if not raw_content:
+        return ""
+    conflict_keys = {
+        "external-controller", "external-ui", "external-ui-url", "secret",
+        "mixed-port", "port", "socks-port", "redir-port", "tproxy-port",
+        "allow-lan", "tun",
+    }
+    clean = _strip_bom(raw_content)
+    lines = clean.splitlines()
+    kept = []
+    skipping_block = False
+    for line in lines:
+        if not line.strip():
+            if not skipping_block:
+                kept.append("")
+            continue
+        trim_start = line.lstrip(" \t")
+        indent = len(line) - len(trim_start)
+        is_comment = trim_start.startswith("#")
+        if indent == 0 and not is_comment and not trim_start.startswith("-"):
+            colon_idx = trim_start.find(":")
+            if colon_idx > 0:
+                key = trim_start[:colon_idx].strip().lower()
+                if key in conflict_keys:
+                    skipping_block = True
+                    continue
+            skipping_block = False
+            kept.append(line)
+        else:
+            if not skipping_block:
+                kept.append(line)
+    return "\n".join(kept).strip()
+
+
+def extract_core_error_message(raw_output):
+    if not raw_output or not raw_output.strip():
+        return ""
+    lines = [l.strip() for l in raw_output.splitlines() if l.strip()]
+    err_lines = []
+    for l in lines:
+        low = l.lower()
+        if "level=error" in low or "level=fatal" in low or "test failed" in low or low.startswith("fata[") or low.startswith("erro["):
+            m = re.search(r'msg="((?:\\.|[^"])*)"', l)
+            if m:
+                err_lines.append(m.group(1).replace('\\"', '"').replace('\\\\', '\\'))
+            else:
+                l_clean = re.sub(r'^(?:FATA|ERRO|INFO|WARN)\[[^\]]*\]\s*', '', l)
+                err_lines.append(l_clean)
+    if err_lines:
+        return "\n".join(err_lines[:4])
+    return "\n".join(lines[-4:])
+
+
+def _strip_inline_yaml_comment(s):
+    if not s:
+        return ""
+    if s[0] == "#":
+        return ""
+    for i in range(1, len(s)):
+        if s[i] == "#" and s[i - 1] in (" ", "\t"):
+            return s[:i].rstrip()
+    return s.strip()
+
+
+def _parse_yaml_scalar(raw_val):
+    if not raw_val:
+        return ""
+    s = raw_val.strip()
+    if not s or s[0] == "#":
+        return ""
+    if s[0] == '"':
+        out = []
+        i = 1
+        closed = False
+        while i < len(s):
+            c = s[i]
+            if c == "\\" and i + 1 < len(s):
+                nxt = s[i + 1]
+                out.append({"n": "\n", "r": "\r", "t": "\t"}.get(nxt, nxt))
+                i += 2
+            elif c == '"':
+                closed = True
+                break
+            else:
+                out.append(c)
+                i += 1
+        return "".join(out) if closed else _strip_inline_yaml_comment(s[1:])
+    if s[0] == "'":
+        out = []
+        i = 1
+        closed = False
+        while i < len(s):
+            c = s[i]
+            if c == "'" and i + 1 < len(s) and s[i + 1] == "'":
+                out.append("'")
+                i += 2
+            elif c == "'":
+                closed = True
+                break
+            else:
+                out.append(c)
+                i += 1
+        return "".join(out) if closed else _strip_inline_yaml_comment(s[1:])
+    return _strip_inline_yaml_comment(s)
+
+
+def _format_yaml_double_quoted(val):
+    escaped = (
+        str(val or "")
+        .replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\r", "\\r")
+        .replace("\n", "\\n")
+        .replace("\t", "\\t")
+    )
+    return f'"{escaped}"'
+
+
+def _try_get_top_level_scalar_raw(raw, key_name):
+    if not raw or not key_name:
+        return None
+    pat = re.compile(r'(?m)^' + re.escape(key_name) + r'[ \t]*:(.*)$')
+    m = pat.search(raw)
+    return m.group(1) if m else None
+
+
+def _update_yaml_top_level_scalar(yaml_content, key_name, formatted_val):
+    content = yaml_content or ""
+    nl = "\r\n" if "\r\n" in content else "\n"
+    pat = re.compile(r'(?m)^' + re.escape(key_name) + r'[ \t]*:[^\r\n]*')
+    new_line = f"{key_name}: {formatted_val}"
+    if pat.search(content):
+        return pat.sub(lambda _m: new_line, content, count=1)
+    clean = content.lstrip("\r\n")
+    return new_line + nl + clean
+
+
+def extract_secret_from_yaml(raw):
+    raw_val = _try_get_top_level_scalar_raw(raw, "secret")
+    return _parse_yaml_scalar(raw_val) if raw_val is not None else ""
+
+
+def update_yaml_secret(yaml_content, secret):
+    return _update_yaml_top_level_scalar(yaml_content, "secret", _format_yaml_double_quoted(secret))
+
+
+def extract_external_controller_from_yaml(raw):
+    raw_val = _try_get_top_level_scalar_raw(raw, "external-controller")
+    return _parse_yaml_scalar(raw_val) if raw_val is not None else ""
+
+
+def update_yaml_external_controller(yaml_content, controller):
+    trimmed = str(controller or "").strip()
+    if not trimmed:
+        return yaml_content
+    safe_unquoted = bool(re.match(r'^[A-Za-z0-9._-]+:\d+$', trimmed))
+    formatted = trimmed if safe_unquoted else _format_yaml_double_quoted(trimmed)
+    return _update_yaml_top_level_scalar(yaml_content, "external-controller", formatted)
+
+
+def get_active_yaml_path(base_dir=BASE_DIR):
+    cfg_dir = os.path.join(base_dir, "config")
+    sp = os.path.join(cfg_dir, "settings.json")
+    mode = "enhanced"
+    if os.path.exists(sp):
+        try:
+            with open(sp, "r", encoding="utf-8") as f:
+                mode = json.load(f).get("RunMode", "enhanced")
+        except Exception:
+            pass
+    return os.path.join(cfg_dir, "original.yaml" if mode == "native" else "config.yaml")
+
+
+def get_configured_secret(base_dir=BASE_DIR):
+    try:
+        active_cfg = get_active_yaml_path(base_dir)
+        if not os.path.exists(active_cfg):
+            with _SECRET_CACHE_LOCK:
+                _SECRET_CACHE.update({"path": "", "mtime_ns": -1, "size": -1, "value": ""})
+            return ""
+        st = os.stat(active_cfg)
+        with _SECRET_CACHE_LOCK:
+            if (
+                _SECRET_CACHE["path"] == active_cfg
+                and _SECRET_CACHE["mtime_ns"] == st.st_mtime_ns
+                and _SECRET_CACHE["size"] == st.st_size
+            ):
+                return _SECRET_CACHE["value"]
+        with open(active_cfg, "r", encoding="utf-8") as f:
+            raw = f.read()
+        parsed = extract_secret_from_yaml(raw)
+        with _SECRET_CACHE_LOCK:
+            _SECRET_CACHE.update({"path": active_cfg, "mtime_ns": st.st_mtime_ns, "size": st.st_size, "value": parsed})
+        return parsed
+    except Exception:
+        return ""
+
+
+def get_configured_proxy_port(base_dir=BASE_DIR):
+    try:
+        active_cfg = get_active_yaml_path(base_dir)
+        if os.path.exists(active_cfg):
+            with open(active_cfg, "r", encoding="utf-8") as f:
+                raw = f.read()
+            m = re.search(r'(?m)^\s*(?:mixed-port|port)\s*:\s*(\d+)', raw)
+            if m:
+                return int(m.group(1))
+    except Exception:
+        pass
+    return 7890
+
+
+def get_configured_controller_port(base_dir=BASE_DIR):
+    try:
+        active_cfg = get_active_yaml_path(base_dir)
+        if os.path.exists(active_cfg):
+            with open(active_cfg, "r", encoding="utf-8") as f:
+                raw = f.read()
+            val = extract_external_controller_from_yaml(raw)
+            if val:
+                pm = re.search(r'(\d+)$', val)
+                if pm:
+                    return int(pm.group(1))
+    except Exception:
+        pass
+    return 9090
+
+
+def get_active_webui_url(base_dir=BASE_DIR):
+    port = get_configured_controller_port(base_dir)
+    secret = get_configured_secret(base_dir)
+    if not secret:
+        return f"http://127.0.0.1:{port}/ui"
+    return f"http://127.0.0.1:{port}/ui/#/setup?http=true&hostname=127.0.0.1&port={port}&secret={urllib.parse.quote(secret, safe='')}"
+
+
+def _is_tun_enabled_in_active_yaml(base_dir=BASE_DIR):
+    try:
+        p = get_active_yaml_path(base_dir)
+        if os.path.exists(p):
+            with open(p, "r", encoding="utf-8") as f:
+                raw = f.read()
+            m = re.search(r'(?m)^tun:\s*\r?\n((?:[ \t]+.*\r?\n?)*)', raw)
+            if m:
+                em = re.search(r'(?im)^[ \t]*enable:\s*(true|false)\b', m.group(1))
+                if em:
+                    return em.group(1).lower() == "true"
+    except Exception:
+        pass
+    return False
+
+
+def load_settings_global():
+    settings_file = os.path.join(CONFIG_DIR, "settings.json")
+    default_s = {
+        "RunMode": "enhanced",
+        "urls": ["", "", ""],
+        "NativeUrl": "",
+        "TunMode": False,
+        "GameModeRegistered": False,
+        "DesktopShortcutCreated": False,
+        "OriginalUi": "mixed-port: 7890\nredir-port: 7891\ntproxy-port: 1536\nexternal-controller: 127.0.0.1:9090\nexternal-ui-url: \"https://github.com/Zephyruso/zashboard/releases/latest/download/dist.zip\"\nexternal-ui: \"./Web/Zash/\"\nsecret: \"\"\nallow-lan: true",
+        "OriginalTun": DEFAULT_TUN_BLOCK,
+    }
+    if not os.path.exists(settings_file):
+        return default_s
+    try:
+        with open(settings_file, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        default_s.update(data)
+    except Exception:
+        pass
+    return default_s

@@ -1,0 +1,2760 @@
+"""Dekisugi module: common/theme.py."""
+
+
+
+CSS = """
+*:focus { outline-width: 0px; outline-style: none; outline-color: transparent; }
+window.dekisugi-desktop-win.csd {
+    background-color: #ECEAE4;
+    background-image: none;
+    border-radius: 0px 0px 8px 8px;
+}
+window.dekisugi-desktop-win.csd > decoration {
+    background-color: #ECEAE4;
+    background-image: none;
+    border-radius: 8px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22), 0 0 0 1px rgba(32, 28, 48, 0.16);
+    transition: none;
+}
+window.dekisugi-desktop-win.csd:backdrop > decoration {
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.11), 0 0 0 1px rgba(32, 28, 48, 0.11);
+    transition: none;
+}
+window.dekisugi-desktop-win .game-mode-wrapper,
+window.dekisugi-desktop-win scrolledwindow,
+window.dekisugi-desktop-win viewport {
+    background-color: transparent;
+}
+window.dekisugi-desktop-win .nav-rail-box {
+    border-radius: 0px 0px 0px 8px;
+}
+headerbar.dekisugi-titlebar,
+headerbar.dekisugi-titlebar:backdrop {
+    background-color: #ECEAE4;
+    background-image: none;
+    color: #22272D;
+    border: none;
+    border-bottom: none;
+    border-bottom-width: 0px;
+    border-bottom-color: transparent;
+    border-radius: 8px 8px 0px 0px;
+    box-shadow: none;
+    min-height: 30px;
+    padding: 0px 0px 0px 10px;
+    margin: 0px;
+}
+headerbar.dekisugi-titlebar .dekisugi-titlebar-label {
+    font-size: 12px;
+    font-weight: 500;
+    color: #22272D;
+}
+headerbar.dekisugi-titlebar:backdrop .dekisugi-titlebar-label {
+    color: #636A72;
+}
+headerbar.dekisugi-titlebar button.win-ctrl-btn {
+    min-width: 38px;
+    min-height: 30px;
+    padding: 0px;
+    margin: 0px;
+    border: none;
+    border-radius: 0px;
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
+    transition: background-color 100ms ease;
+}
+headerbar.dekisugi-titlebar button.win-ctrl-btn:hover {
+    background-color: #DFDDD5;
+}
+headerbar.dekisugi-titlebar button.win-ctrl-btn:active {
+    background-color: #D5D2C8;
+}
+headerbar.dekisugi-titlebar button.win-ctrl-close {
+    border-radius: 0px 8px 0px 0px;
+}
+headerbar.dekisugi-titlebar button.win-ctrl-close:hover {
+    background-color: #923D4D;
+}
+headerbar.dekisugi-titlebar button.win-ctrl-close:active {
+    background-color: #7D3241;
+}
+window.dekisugi-desktop-win.maximized,
+window.dekisugi-desktop-win.maximized > decoration,
+window.dekisugi-desktop-win.maximized .nav-rail-box,
+window.dekisugi-desktop-win.maximized headerbar.dekisugi-titlebar,
+window.dekisugi-desktop-win.maximized headerbar.dekisugi-titlebar button.win-ctrl-close {
+    border-radius: 0px;
+}
+headerbar, headerbar:backdrop,
+headerbar.titlebar, headerbar.titlebar:backdrop,
+.titlebar, .titlebar:backdrop {
+    background-color: #ECEAE4;
+    background-image: none;
+    color: #2D3339;
+    border: none;
+    border-bottom: none;
+    border-bottom-width: 0px;
+    border-bottom-color: transparent;
+    box-shadow: none;
+    min-height: 30px;
+    padding: 0px 4px;
+}
+window.csd > decoration {
+    background-color: #ECEAE4;
+    background-image: none;
+    border-radius: 8px;
+    color: #2D3339;
+}
+headerbar button.titlebutton, .titlebar button.titlebutton {
+    border-radius: 6px;
+    border: none;
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
+    transition: all 120ms ease;
+}
+headerbar button.titlebutton.close:hover, .titlebar button.titlebutton.close:hover {
+    background-color: #923D4D;
+    color: #FFFFFF;
+}
+headerbar button.titlebutton.close:hover image, .titlebar button.titlebutton.close:hover image {
+    color: #FFFFFF;
+}
+headerbar label, headerbar label.title {
+    color: #22272D;
+}
+headerbar label.title {
+    font-size: 12px;
+    font-weight: 500;
+}
+
+/* === 全局 (莫兰迪复古暖奶灰 Oatmeal Cream，防御 SteamOS Breeze-Dark 覆盖) === */
+window, dialog, .dialog-vbox, .game-mode-wrapper {
+    background-color: #ECEAE4;
+    background-image: none;
+}
+* {
+    font-family: "Noto Sans", "Noto Sans CJK SC", "Microsoft YaHei UI", "Segoe UI", sans-serif;
+    font-size: 12px;
+    color: #22272D;
+    text-shadow: none;
+    -gtk-icon-shadow: none;
+    -gtk-icon-effect: none;
+}
+button, button:hover, button:active, button:focus, button:checked, button:backdrop, button:disabled,
+image, button image, button:hover image, button:active image, button:focus image, button:checked image, button:backdrop image, button:disabled image {
+    -gtk-icon-shadow: none;
+    -gtk-icon-effect: none;
+}
+/* 防止暗黑主题污染弹窗和 Popover */
+popover, popover > *, messagedialog, messagedialog > * {
+    background-color: #FAF8F5;
+    color: #22272D;
+}
+
+/* === 全局 Tooltip 悬浮气泡 (防暗黑主题污染，对标 dekisugiwin 浅灰陶土规范) === */
+tooltip,
+tooltip.background,
+tooltip.csd,
+tooltip window,
+window.background.tooltip,
+.tooltip {
+    background-color: #FAF8F5;
+    background-image: none;
+    color: #22272D;
+    border: 1px solid #D8D4C8;
+    border-radius: 6px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+    padding: 6px 10px;
+}
+tooltip.csd > decoration {
+    background-color: #FAF8F5;
+    border: 1px solid #D8D4C8;
+    border-radius: 6px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+}
+tooltip * {
+    background-color: transparent;
+    color: #22272D;
+}
+tooltip label {
+    background-color: transparent;
+    color: #22272D;
+    font-size: 11px;
+    padding: 2px 4px;
+}
+
+/* 强制开关保持复古风格 (圆角胶囊开关: 开启复古浆果红 #923D4D, 关闭柔和燕麦米灰 #D2CEC2) */
+switch, switch:focus, switch slider, switch:focus slider {
+    outline: none;
+    outline-width: 0px;
+    outline-style: none;
+    outline-color: transparent;
+    -gtk-outline-radius: 0px;
+}
+switch {
+    background-color: #D2CEC2;
+    border-radius: 12px;
+    min-width: 38px;
+    min-height: 20px;
+    border: 1px solid #CEC9BD;
+    font-size: 0;
+    color: transparent;
+    -gtk-icon-source: none;
+    transition: all 150ms ease;
+}
+switch:checked {
+    background-color: #923D4D;
+    border-color: #7D3241;
+}
+switch image {
+    -gtk-icon-source: none;
+    color: transparent;
+}
+switch slider {
+    background-color: #FFFFFF;
+    border-radius: 10px;
+    min-width: 16px;
+    min-height: 16px;
+    margin: 1px;
+    border: 1px solid #D2CEC2;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.15);
+    font-size: 0;
+    color: transparent;
+    -gtk-icon-source: none;
+    transition: all 150ms ease;
+}
+switch slider:active {
+    background-color: #FAF8F5;
+}
+
+button label {
+    margin-bottom: 0px;
+}
+
+/* === Logitech K380 Style Chiclet Button: Primary (莫兰迪板岩深灰蓝 Muted Slate Navy - 实体像素硬阴影) === */
+button.btn-primary {
+    background-image: none;
+    background-color: #465463;
+    border: 1px solid #201C30;
+    border-radius: 8px;
+    padding: 2px 12px;
+    min-height: 26px;
+    margin: 0px 2px 2px 0px;
+    box-shadow: 2px 2px 0px #201C30;
+    transition: all 80ms ease;
+}
+button.btn-primary label {
+    color: #FFFFFF;
+    font-size: 12px;
+    font-weight: bold;
+}
+button.btn-primary image {
+    color: #FFFFFF;
+}
+button.btn-primary:hover {
+    background-image: none;
+    background-color: #3A4755;
+    border-color: #201C30;
+    box-shadow: 2px 2px 0px #201C30;
+}
+button.btn-primary:hover label, button.btn-primary:hover image {
+    color: #FFFFFF;
+}
+button.btn-primary:active {
+    background-image: none;
+    background-color: #3A4755;
+    border-color: #201C30;
+    margin: 2px 0px 0px 2px;
+    box-shadow: none;
+    padding: 2px 12px;
+}
+button.btn-primary:active label, button.btn-primary:active image {
+    color: #FFFFFF;
+}
+
+/* === CrispyButton Danger (莫兰迪复古浆果酒红 Vintage Berry Burgundy - 实体像素硬阴影) === */
+button.btn-danger {
+    background-image: none;
+    background-color: #923D4D;
+    border: 1px solid #201C30;
+    border-radius: 8px;
+    padding: 2px 12px;
+    min-height: 26px;
+    margin: 0px 2px 2px 0px;
+    box-shadow: 2px 2px 0px #201C30;
+    transition: all 80ms ease;
+}
+button.btn-danger label {
+    color: #FFFFFF;
+    font-size: 12px;
+    font-weight: bold;
+}
+button.btn-danger image {
+    color: #FFFFFF;
+}
+button.btn-danger:hover {
+    background-image: none;
+    background-color: #7D3241;
+    border-color: #201C30;
+    box-shadow: 2px 2px 0px #201C30;
+}
+button.btn-danger:hover label, button.btn-danger:hover image {
+    color: #FFFFFF;
+}
+button.btn-danger:active {
+    background-image: none;
+    background-color: #7D3241;
+    border-color: #201C30;
+    margin: 2px 0px 0px 2px;
+    box-shadow: none;
+    padding: 2px 12px;
+}
+button.btn-danger:active label, button.btn-danger:active image {
+    color: #FFFFFF;
+}
+
+/* === CrispyButton Outline (空心暖底边框 - 实体像素硬阴影) === */
+button.btn-outline {
+    background-image: none;
+    background-color: #FAF8F5;
+    border: 1px solid #D8D4C8;
+    border-radius: 8px;
+    padding: 2px 12px;
+    min-height: 26px;
+    margin: 0px 2px 2px 0px;
+    box-shadow: 2px 2px 0px #201C30;
+    transition: all 80ms ease;
+    -gtk-icon-shadow: none;
+}
+button.btn-outline label {
+    color: #465463;
+    font-size: 12px;
+    font-weight: bold;
+}
+button.btn-outline image {
+    color: #465463;
+}
+button.btn-outline:hover { 
+    background-image: none;
+    background-color: #E3E0D6;
+    border-color: #B2ADA0;
+    box-shadow: 2px 2px 0px #201C30;
+}
+button.btn-outline:hover label, button.btn-outline:hover image {
+    color: #3A4755;
+}
+button.btn-outline:active {
+    background-image: none;
+    background-color: #E3E0D6;
+    border: 1px solid #C8C4B8;
+    margin: 2px 0px 0px 2px;
+    box-shadow: none;
+    padding: 2px 12px;
+}
+button.btn-outline:active label, button.btn-outline:active image {
+    color: #2C3640;
+}
+
+/* === CrispyButton Outline Dark === */
+button.btn-outline-dark {
+    background-image: none;
+    background-color: #FAF8F5;
+    border: 1px solid #D8D4C8;
+    border-radius: 8px;
+    padding: 2px 12px;
+    min-height: 26px;
+    margin: 0px 2px 2px 0px;
+    box-shadow: 2px 2px 0px #201C30;
+    transition: all 80ms ease;
+    -gtk-icon-shadow: none;
+}
+button.btn-outline-dark label, button.btn-outline-dark image {
+    color: #2D3339;
+    font-size: 12px;
+    font-weight: bold;
+}
+button.btn-outline-dark:hover { 
+    background-image: none;
+    background-color: #E3E0D6;
+    border-color: #B2ADA0;
+    box-shadow: 2px 2px 0px #201C30;
+}
+button.btn-outline-dark:hover label, button.btn-outline-dark:hover image {
+    color: #1E2328;
+}
+button.btn-outline-dark:active {
+    background-image: none;
+    background-color: #E3E0D6;
+    border: 1px solid #C8C4B8;
+    margin: 2px 0px 0px 2px;
+    box-shadow: none;
+    padding: 2px 12px;
+}
+button.btn-outline-dark:active label, button.btn-outline-dark:active image {
+    color: #161A1D;
+}
+
+/* === CrispyButton Warning (莫兰迪暖焦糖琥珀 Warm Caramel Amber - 实体像素硬阴影) === */
+button.btn-warning {
+    background-image: none;
+    background-color: #B87B3B;
+    border: 1px solid #201C30;
+    border-radius: 8px;
+    padding: 2px 12px;
+    min-height: 26px;
+    margin: 0px 2px 2px 0px;
+    box-shadow: 2px 2px 0px #201C30;
+    transition: all 80ms ease;
+}
+button.btn-warning label {
+    color: #FFFFFF;
+    font-size: 12px;
+    font-weight: bold;
+}
+button.btn-warning image {
+    color: #FFFFFF;
+}
+button.btn-warning:hover {
+    background-image: none;
+    background-color: #9F682F;
+    border-color: #201C30;
+    box-shadow: 2px 2px 0px #201C30;
+}
+button.btn-warning:hover label, button.btn-warning:hover image {
+    color: #FFFFFF;
+}
+button.btn-warning:active {
+    background-image: none;
+    background-color: #9F682F;
+    border: 1px solid #201C30;
+    margin: 2px 0px 0px 2px;
+    box-shadow: none;
+}
+button.btn-warning:active label, button.btn-warning:active image {
+    color: #FFFFFF;
+}
+
+/* === CrispyButton Success (莫兰迪鼠尾草复古绿 Sage Olive Green - 实体像素硬阴影) === */
+button.btn-success {
+    background-image: none;
+    background-color: #527B5C;
+    border: 1px solid #201C30;
+    border-radius: 8px;
+    padding: 2px 12px;
+    min-height: 26px;
+    margin: 0px 2px 2px 0px;
+    box-shadow: 2px 2px 0px #201C30;
+    transition: all 80ms ease;
+}
+button.btn-success label {
+    color: #FFFFFF;
+    font-size: 12px;
+    font-weight: bold;
+}
+button.btn-success image {
+    color: #FFFFFF;
+}
+button.btn-success:hover {
+    background-image: none;
+    background-color: #44694D;
+    border-color: #201C30;
+    box-shadow: 2px 2px 0px #201C30;
+}
+button.btn-success:hover label, button.btn-success:hover image {
+    color: #FFFFFF;
+}
+button.btn-success:active {
+    background-image: none;
+    background-color: #44694D;
+    border: 1px solid #201C30;
+    margin: 2px 0px 0px 2px;
+    box-shadow: none;
+}
+button.btn-success:active label, button.btn-success:active image {
+    color: #FFFFFF;
+}
+
+/* === CrispyButton Outline Primary (检查更新: 板岩深灰蓝细边框暖白底 - 实体像素硬阴影) === */
+button.btn-outline-primary {
+    background-image: none;
+    background-color: #FAF8F5;
+    border: 1px solid #465463;
+    border-radius: 8px;
+    padding: 2px 12px;
+    min-height: 26px;
+    margin: 0px 2px 2px 0px;
+    box-shadow: 2px 2px 0px #201C30;
+    transition: all 80ms ease;
+}
+button.btn-outline-primary label {
+    color: #465463;
+    font-size: 12px;
+    font-weight: bold;
+}
+button.btn-outline-primary image {
+    color: #465463;
+}
+button.btn-outline-primary:hover {
+    background-image: none;
+    background-color: #E3E0D6;
+    border-color: #3A4755;
+    box-shadow: 2px 2px 0px #201C30;
+}
+button.btn-outline-primary:hover label, button.btn-outline-primary:hover image {
+    color: #3A4755;
+}
+button.btn-outline-primary:active {
+    background-image: none;
+    background-color: #E3E0D6;
+    border: 1px solid #3A4755;
+    margin: 2px 0px 0px 2px;
+    box-shadow: none;
+}
+button.btn-outline-primary:active label, button.btn-outline-primary:active image {
+    color: #2C3640;
+}
+
+/* === Mode Segmented Switcher (Morandi Retro 纯色浆果红胶囊选择器，与节点页出站模式滑块同色同高) === */
+.segmented-box {
+    background-color: #FAF8F5;
+    border: 1px solid #D8D4C8;
+    border-radius: 7px;
+    padding: 2px;
+}
+.segmented-btn {
+    border-radius: 6px;
+    border: none;
+    background-image: none;
+    box-shadow: none;
+    padding: 1px 10px;
+    min-width: 62px;
+    min-height: 22px;
+    transition: all 120ms ease;
+}
+.segmented-btn:focus {
+    outline: none;
+    box-shadow: none;
+}
+.segmented-btn-active, .segmented-btn-active:hover {
+    background-image: none;
+    background-color: #923D4D;
+    box-shadow: 0 1px 2px rgba(146, 61, 77, 0.25);
+}
+.segmented-btn-active .seg-zh {
+    color: #FFFFFF;
+    font-weight: bold;
+    font-size: 10px;
+}
+.segmented-btn-active .seg-en {
+    color: #FDE8EC;
+    font-size: 8px;
+}
+.segmented-btn-inactive {
+    background-color: transparent;
+}
+.segmented-btn-inactive .seg-zh {
+    color: #22272D;
+    font-weight: 600;
+    font-size: 10px;
+}
+.segmented-btn-inactive .seg-en {
+    color: #636A72;
+    font-size: 8px;
+}
+.segmented-btn-inactive:hover {
+    background-color: rgba(232, 228, 219, 0.85);
+}
+
+/* === Top Bar Switch Labels & Divider === */
+.topbar-switch-lbl-zh {
+    font-size: 11px;
+    font-weight: 600;
+    color: #22272D;
+}
+.topbar-switch-lbl-en {
+    font-size: 9px;
+    color: #636A72;
+}
+separator.topbar-divider {
+    background-color: #D8D4C8;
+    min-width: 1px;
+    min-height: 24px;
+    margin: 0px 4px;
+}
+
+/* === Button 2-Line Labels === */
+.btn-lbl-zh,
+button.btn-primary label.btn-lbl-zh,
+button.btn-danger label.btn-lbl-zh,
+button.btn-warning label.btn-lbl-zh,
+button.btn-success label.btn-lbl-zh,
+button.btn-outline label.btn-lbl-zh,
+button.btn-outline-dark label.btn-lbl-zh,
+button.btn-outline-primary label.btn-lbl-zh,
+button.msgbox-btn label.btn-lbl-zh {
+    font-weight: bold;
+    font-size: 12px;
+}
+.btn-lbl-en,
+button.btn-primary label.btn-lbl-en,
+button.btn-danger label.btn-lbl-en,
+button.btn-warning label.btn-lbl-en,
+button.btn-success label.btn-lbl-en,
+button.btn-outline label.btn-lbl-en,
+button.btn-outline-dark label.btn-lbl-en,
+button.btn-outline-primary label.btn-lbl-en,
+button.msgbox-btn label.btn-lbl-en {
+    font-weight: normal;
+    font-size: 9px;
+    opacity: 0.90;
+}
+
+/* === Card Titles === */
+.card-title-zh {
+    font-weight: 600;
+    font-size: 12px;
+    color: #22272D;
+}
+.card-title-en {
+    font-size: 9px;
+    color: #636A72;
+    font-weight: normal;
+    margin-left: 8px;
+}
+
+/* === Solid Milk Warm White Card Box (#FAF8F5) === */
+.card-frame-box {
+    border: 1px solid #D8D4C8;
+    border-radius: 12px;
+    background-color: #FAF8F5;
+    background-image: none;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.03);
+}
+
+.card-header-badge {
+    font-weight: 600;
+    font-size: 12px;
+    color: #22272D;
+    background: linear-gradient(to bottom, #ECEAE4 50%, #FAF8F5 50%);
+    padding: 0 5px;
+}
+
+.card-status-label {
+    background-color: transparent;
+    padding: 0px 4px;
+}
+
+/* === GroupBox 外框 (RoundedPanel) === */
+.group-frame {
+    background-color: transparent;
+    padding: 0px;
+    margin: 2px;
+}
+.group-frame > border {
+    border: 1px solid #D8D4C8;
+    border-radius: 12px;
+    background-color: #FAF8F5;
+    background-image: none;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.03);
+}
+.group-frame > label {
+    font-weight: normal;
+    padding: 0 4px;
+}
+.group-frame > label,
+.group-title {
+    font-weight: 600;
+    font-size: 12px;
+    color: #22272D;
+    background-color: transparent;
+    padding: 0 5px;
+}
+
+/* === 子 GroupBox === */
+.sub-group-frame {
+    background-color: transparent;
+    padding: 6px;
+}
+.sub-group-frame > border {
+    border: 1px solid #D8D4C8;
+    border-radius: 4px;
+    background-color: #FAF8F5;
+    background-image: none;
+}
+.sub-group-frame > label {
+    font-weight: normal;
+    font-size: 12px;
+    color: #22272D;
+    background-color: transparent;
+    padding: 0 4px;
+}
+
+/* === Pill Box === */
+box.pill-box button {
+    min-height: 24px;
+    padding: 2px 12px;
+    border-radius: 4px;
+    background-image: none;
+    border: 1px solid #D8D4C8;
+    border-bottom: 3px solid #CEC9BD;
+    border-right: 3px solid #CEC9BD;
+    transition: background 150ms ease;
+    margin-bottom: 2px;
+    margin-right: 2px;
+}
+box.pill-box button:checked {
+    background-color: #923D4D;
+    color: white;
+    border: 1px solid #7D3241;
+    border-bottom: 1px solid #7D3241;
+    border-right: 1px solid #7D3241;
+    border-top: 3px solid #682935;
+    border-left: 3px solid #682935;
+    margin-bottom: 0px;
+    margin-right: 0px;
+    margin-top: 2px;
+    margin-left: 2px;
+}
+box.pill-box button:checked label {
+    color: white;
+    font-weight: bold;
+    text-shadow: none;
+}
+
+/* === Purple Switch (TUN / Portal / Autostart) === */
+switch.purple-switch:checked {
+    background-color: #923D4D;
+    border-color: #7D3241;
+}
+.btn-label-en {
+    font-size: 10px;
+    opacity: 0.55;
+}
+switch.purple-switch-dual {
+    background-color: #923D4D;
+    border-color: #7D3241;
+}
+switch.purple-switch-dual:checked {
+    background-color: #923D4D;
+    border-color: #7D3241;
+}
+
+/* === 禁用 / 锁定状态 === */
+switch:disabled,
+switch:disabled:checked,
+switch.purple-switch:disabled,
+switch.purple-switch:disabled:checked,
+switch.purple-switch-dual:disabled,
+switch.purple-switch-dual:disabled:checked {
+    background-color: #E2DFD6;
+    background-image: none;
+    border-color: #D2CEC2;
+    opacity: 0.6;
+}
+switch:disabled slider,
+switch:disabled:checked slider,
+switch.purple-switch:disabled slider,
+switch.purple-switch:disabled:checked slider,
+switch.purple-switch-dual:disabled slider,
+switch.purple-switch-dual:disabled:checked slider {
+    background-color: #CEC9BD;
+    border-color: #B2ADA0;
+    box-shadow: none;
+}
+.topbar-switch-lbl-zh:disabled {
+    color: #B87B3B;
+}
+.topbar-switch-lbl-en:disabled {
+    color: #9F682F;
+}
+.topbar-switch-item:disabled {
+    opacity: 1.0;
+}
+button:disabled,
+button.btn-secondary:disabled,
+button.btn-pill:disabled {
+    background-color: #E2DFD6;
+    background-image: none;
+    border-color: #D2CEC2;
+    color: #888E94;
+    box-shadow: none;
+    opacity: 0.65;
+}
+button:disabled label,
+button.btn-secondary:disabled label,
+button.btn-pill:disabled label {
+    color: #888E94;
+}
+button:disabled image {
+    color: #888E94;
+}
+button.btn-primary:disabled,
+button.btn-danger:disabled,
+button.btn-warning:disabled,
+button.btn-success:disabled,
+button.btn-outline:disabled,
+button.btn-outline-dark:disabled,
+button.btn-outline-primary:disabled,
+button.msgbox-btn:disabled {
+    background-color: #D1D5DB;
+    background-image: none;
+    border-color: #A0A5AF;
+    color: #9CA3AF;
+    margin: 0px 2px 2px 0px;
+    box-shadow: 2px 2px 0px rgba(32, 28, 48, 0.24);
+    opacity: 1.0;
+}
+button.btn-primary:disabled label,
+button.btn-danger:disabled label,
+button.btn-warning:disabled label,
+button.btn-success:disabled label,
+button.btn-outline:disabled label,
+button.btn-outline-dark:disabled label,
+button.btn-outline-primary:disabled label,
+button.msgbox-btn:disabled label,
+button.btn-primary:disabled image,
+button.btn-danger:disabled image,
+button.btn-warning:disabled image,
+button.btn-success:disabled image,
+button.btn-outline:disabled image,
+button.btn-outline-dark:disabled image,
+button.btn-outline-primary:disabled image,
+button.msgbox-btn:disabled image {
+    color: #9CA3AF;
+}
+
+/* === 编辑器 === */
+.editor-window {
+    background-color: #ECEAE4;
+}
+.editor-textview {
+    background-color: #FFFFFF;
+    color: #22272D;
+}
+
+/* === 输入框 === */
+entry {
+    border: 1px solid #D4CFBF;
+    border-radius: 4px;
+    padding: 2px 6px;
+    min-height: 22px;
+    background-color: #FFFFFF;
+    background-image: none;
+    color: #22272D;
+    font-size: 12px;
+    transition: all 150ms ease;
+}
+entry:focus {
+    border-color: #923D4D;
+    box-shadow: 0 0 0 2px rgba(146, 61, 77, 0.15);
+}
+
+/* === 标签 === */
+.field-label {
+    font-size: 12px;
+    color: #22272D;
+}
+.field-label-zh {
+    font-size: 12px;
+    font-weight: normal;
+    color: #22272D;
+}
+.field-label-en {
+    font-size: 10px;
+    color: #636A72;
+    font-weight: normal;
+}
+.title-label {
+    font-weight: 600;
+    font-size: 12px;
+}
+.title-active {
+    font-weight: bold;
+    font-size: 12px;
+    color: #465463;
+}
+.title-inactive {
+    font-weight: bold;
+    font-size: 12px;
+    color: #888E94;
+}
+
+/* 强制编辑器文本框为亮色主题 */
+textview, textview text {
+    background-color: #FFFFFF;
+    color: #22272D;
+}
+
+/* === 自定义胶囊开关 (ToggleButton) === */
+.pill-toggle {
+    min-width: 40px;
+    min-height: 22px;
+    border-radius: 11px;
+    background-color: #D2CEC2;
+    background-image: none;
+    border: 1px solid #CEC9BD;
+    padding: 0;
+    box-shadow: inset 0 1px 2px rgba(0,0,0,0.10);
+    font-size: 15px;
+    color: rgba(255,255,255,0.85);
+    text-shadow: 0 1px 1px rgba(0,0,0,0.15);
+    outline: none;
+}
+.pill-toggle:checked {
+    background-color: #923D4D;
+    border-color: #7D3241;
+    color: #ffffff;
+}
+.pill-toggle:hover {
+    box-shadow: inset 0 1px 2px rgba(0,0,0,0.10), 0 0 0 2px rgba(146,61,77,0.25);
+}
+
+/* 模式开关：双向都是酒红色 */
+.pill-toggle-dual {
+    min-width: 40px;
+    min-height: 22px;
+    border-radius: 11px;
+    background-color: #923D4D;
+    background-image: none;
+    border: 1px solid #7D3241;
+    padding: 0;
+    font-size: 15px;
+    color: #ffffff;
+    text-shadow: 0 1px 1px rgba(0,0,0,0.15);
+    outline: none;
+    box-shadow: none;
+}
+.pill-toggle-dual:hover {
+    box-shadow: 0 0 0 2px rgba(146,61,77,0.3);
+}
+
+/* === Toast 提示 === */
+.toast-box {
+    background-color: rgba(45, 51, 57, 0.95);
+    border: 1px solid #505F70;
+    border-radius: 20px;
+    padding: 8px 24px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.25);
+}
+.toast-box label {
+    color: #FFFFFF;
+    font-weight: bold;
+    font-size: 12px;
+}
+
+/* === 节点名称悬浮气泡 (对标 dekisugiwin NodeBubbleToolTip) === */
+popover.node-bubble-popover {
+    background-color: #FAF8F5;
+    color: #22272D;
+    border: 1px solid #D8D4C8;
+    border-radius: 6px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+    padding: 3px 6px;
+}
+popover.node-bubble-popover > * {
+    background-color: transparent;
+}
+.node-bubble-label {
+    font-size: 11px;
+    font-weight: 500;
+    color: #22272D;
+}
+
+/* === 导航轨 (Navigation Rail) === */
+.nav-rail-box {
+    background-color: #EEECE6;
+    border-right: 1px solid #D8D4C8;
+    padding: 8px 5px;
+}
+.nav-rail-btn {
+    border: none;
+    border-radius: 7px;
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
+    padding: 4px 2px;
+    min-width: 48px;
+    min-height: 58px;
+}
+.nav-rail-btn:hover {
+    background-color: #E6E4DE;
+    background-image: none;
+    box-shadow: none;
+}
+.nav-rail-btn-active, .nav-rail-btn-active:hover {
+    background-color: #923D4D;
+    background-image: none;
+    box-shadow: none;
+}
+.nav-rail-btn .nav-lbl-zh {
+    font-size: 11px;
+    font-weight: 600;
+    color: #5A6169;
+}
+.nav-rail-btn .nav-lbl-en {
+    font-size: 9px;
+    font-weight: 600;
+    color: #757C85;
+}
+.nav-rail-btn:hover .nav-lbl-zh {
+    color: #22272D;
+}
+.nav-rail-btn:hover .nav-lbl-en {
+    color: #646C73;
+}
+.nav-rail-btn-active .nav-lbl-zh, .nav-rail-btn-active:hover .nav-lbl-zh {
+    color: #FFFFFF;
+    font-weight: bold;
+}
+.nav-rail-btn-active .nav-lbl-en, .nav-rail-btn-active:hover .nav-lbl-en {
+    color: #F5EBEB;
+}
+
+/* === 节点视图顶部操作条 === */
+.nodes-top-bar {
+    padding: 8px 14px 8px 14px;
+}
+button.pill-tab-btn, .pill-tab-btn {
+    border: 1px solid #D8D4C8;
+    border-radius: 7px;
+    background-color: #FAF8F5;
+    background-image: none;
+    box-shadow: none;
+    padding: 1px 12px;
+    min-height: 24px;
+}
+button.pill-tab-btn:hover, .pill-tab-btn:hover {
+    background-color: #F0EDE6;
+    border-color: #C8C4BC;
+}
+button.pill-tab-btn.pill-tab-btn-active, .pill-tab-btn-active,
+button.pill-tab-btn.pill-tab-btn-active:hover, .pill-tab-btn-active:hover {
+    background-color: #923D4D;
+    background-image: none;
+    border-color: #923D4D;
+    box-shadow: 0 1px 2px rgba(146, 61, 77, 0.25);
+}
+button.pill-tab-btn .pill-zh, .pill-tab-btn .pill-zh {
+    font-size: 10px;
+    font-weight: 600;
+    color: #22272D;
+}
+button.pill-tab-btn .pill-en, .pill-tab-btn .pill-en {
+    font-size: 8px;
+    font-weight: normal;
+    color: #636A72;
+}
+button.pill-tab-btn.pill-tab-btn-active .pill-zh, .pill-tab-btn-active .pill-zh,
+button.pill-tab-btn.pill-tab-btn-active:hover .pill-zh, .pill-tab-btn-active:hover .pill-zh {
+    color: #FFFFFF;
+    font-weight: bold;
+}
+button.pill-tab-btn.pill-tab-btn-active .pill-en, .pill-tab-btn-active .pill-en,
+button.pill-tab-btn.pill-tab-btn-active:hover .pill-en, .pill-tab-btn-active:hover .pill-en {
+    color: #F5EBEB;
+}
+.pill-tab-badge {
+    background-color: rgba(0, 0, 0, 0.08);
+    color: #6E747C;
+    border-radius: 8px;
+    padding: 0px 6px;
+    min-width: 18px;
+    min-height: 15px;
+    font-size: 10px;
+    font-weight: 600;
+}
+button.pill-tab-btn.pill-tab-btn-active .pill-tab-badge, .pill-tab-btn-active .pill-tab-badge {
+    background-color: rgba(255, 255, 255, 0.25);
+    color: #FFFFFF;
+}
+
+/* === 出站模式开关 === */
+.outbound-mode-box {
+    background-color: #FAF8F5;
+    border: 1px solid #D8D4C8;
+    border-radius: 7px;
+    padding: 2px;
+}
+.outbound-mode-btn {
+    border: none;
+    border-radius: 6px;
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
+    padding: 1px 10px;
+    min-width: 49px;
+    min-height: 22px;
+}
+.outbound-mode-btn:hover {
+    background-color: rgba(232, 228, 219, 0.85);
+}
+.outbound-mode-btn-active, .outbound-mode-btn-active:hover {
+    background-color: #923D4D;
+    background-image: none;
+    box-shadow: 0 1px 2px rgba(146, 61, 77, 0.25);
+}
+.outbound-mode-btn .mode-zh {
+    font-size: 10px;
+    font-weight: 600;
+    color: #22272D;
+}
+.outbound-mode-btn .mode-en {
+    font-size: 8px;
+    color: #636A72;
+}
+.outbound-mode-btn-active .mode-zh {
+    color: #FFFFFF;
+    font-weight: bold;
+}
+.outbound-mode-btn-active .mode-en {
+    color: #F5EBEB;
+}
+
+/* === 代理组卡片 === */
+.proxy-group-card {
+    background-color: #FAF8F5;
+    border: 1px solid #D8D4C8;
+    border-radius: 9px;
+    margin-bottom: 0px;
+}
+.proxy-group-card:hover {
+    background-color: #FFFFFF;
+    border-color: #C3BEB4;
+}
+.proxy-group-card-expanded, .proxy-group-card-expanded:hover {
+    background-color: #FFFFFF;
+    border-color: #A09B91;
+    box-shadow: none;
+}
+.proxy-group-header {
+    min-height: 42px;
+    padding: 0px 8px;
+}
+button.group-header-btn, .group-header-btn {
+    background: transparent;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    padding: 2px 4px;
+    border-radius: 4px;
+}
+button.group-header-btn:hover, .group-header-btn:hover {
+    background: transparent;
+    background-color: rgba(0, 0, 0, 0.03);
+    border: none;
+    box-shadow: none;
+}
+button.group-header-btn:active, .group-header-btn:active {
+    background: transparent;
+    background-color: rgba(0, 0, 0, 0.06);
+    border: none;
+    box-shadow: none;
+}
+button.group-header-btn:focus, .group-header-btn:focus {
+    outline: none;
+    box-shadow: none;
+    border: none;
+}
+.proxy-group-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: #22272D;
+}
+.proxy-group-active-node {
+    font-size: 10px;
+    font-weight: normal;
+    color: #3D434B;
+}
+.proxy-type-badge {
+    background-color: #EBEEF4;
+    color: #557489;
+    font-size: 9px;
+    font-weight: 600;
+    border-radius: 7px;
+    padding: 1px 6px;
+}
+.mini-action-btn {
+    border: 1px solid #D8D5CC;
+    border-radius: 5px;
+    background-color: #F6F5F2;
+    background-image: none;
+    box-shadow: none;
+    padding: 0;
+    min-width: 22px;
+    min-height: 22px;
+    outline: none;
+    transition: all 80ms ease;
+}
+.mini-action-btn:hover {
+    background-color: #EEEBE4;
+    border-color: #B4AFA5;
+    box-shadow: none;
+}
+.mini-action-btn:active {
+    background-color: #E2DFD8;
+    box-shadow: inset 0 1px 2px rgba(0,0,0,0.1);
+}
+
+/* === 代理节点卡片 === */
+button.proxy-node-card {
+    background-color: #FAF8F5;
+    background-image: none;
+    border: 1px solid #D8D4C8;
+    border-radius: 8px;
+    box-shadow: none;
+    padding: 2px 5px 2px 6px;
+    min-height: 0px;
+    min-width: 0px;
+    outline: none;
+    transition: all 80ms ease;
+}
+button.proxy-node-card:focus {
+    outline: none;
+}
+button.proxy-node-card:hover {
+    background-color: #FFFFFF;
+    background-image: none;
+    border-color: #C8C4BC;
+    box-shadow: none;
+}
+button.proxy-node-card.proxy-node-card-active,
+button.proxy-node-card.proxy-node-card-active:hover {
+    background-color: #923D4D;
+    background-image: none;
+    border-color: #923D4D;
+    box-shadow: none;
+}
+button.proxy-node-card .proxy-node-name {
+    font-size: 11px;
+    font-weight: 600;
+    color: #22272D;
+}
+button.proxy-node-card.proxy-node-card-active .proxy-node-name {
+    color: #FFFFFF;
+    font-weight: bold;
+}
+button.proxy-node-card .proxy-node-type-label {
+    font-size: 9px;
+    color: #707780;
+}
+button.proxy-node-card.proxy-node-card-active .proxy-node-type-label {
+    color: #F0DEE2;
+}
+.delay-pill {
+    background-color: #F2F4F6;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    padding: 0px 5px;
+    min-height: 14px;
+    min-width: 20px;
+    font-size: 9px;
+    font-weight: 600;
+}
+.delay-pill:hover {
+    border-color: rgba(120, 126, 134, 0.35);
+}
+.delay-pill label {
+    font-size: 9px;
+    font-weight: 600;
+    color: #787E86;
+}
+.delay-pill.delay-good {
+    background-color: #E8F7EE;
+    border-color: transparent;
+}
+.delay-pill.delay-good:hover {
+    border-color: rgba(25, 135, 84, 0.35);
+}
+.delay-pill.delay-good label {
+    color: #198754;
+}
+.delay-pill.delay-medium {
+    background-color: #FFF8E1;
+    border-color: transparent;
+}
+.delay-pill.delay-medium:hover {
+    border-color: rgba(180, 115, 0, 0.35);
+}
+.delay-pill.delay-medium label {
+    color: #B47300;
+}
+.delay-pill.delay-bad {
+    background-color: #FEEDEE;
+    border-color: transparent;
+}
+.delay-pill.delay-bad:hover {
+    border-color: rgba(220, 53, 69, 0.35);
+}
+.delay-pill.delay-bad label {
+    color: #DC3545;
+}
+.delay-pill.delay-testing {
+    background-color: #EBEEF4;
+    border-color: transparent;
+}
+.delay-pill.delay-testing:hover {
+    border-color: rgba(85, 116, 137, 0.35);
+}
+.delay-pill.delay-testing label {
+    color: #557489;
+}
+button.proxy-node-card.proxy-node-card-active .delay-pill {
+    background-color: #FFFFFF;
+    border-color: transparent;
+}
+button.proxy-node-card.proxy-node-card-active .delay-pill:hover {
+    background-color: #FFFFFF;
+    border-color: rgba(255, 255, 255, 0.55);
+}
+button.proxy-node-card.proxy-node-card-active .delay-pill label {
+    color: #923D4D;
+    font-weight: bold;
+}
+button.proxy-node-card.proxy-node-card-active .delay-pill.delay-good label {
+    color: #198754;
+}
+button.proxy-node-card.proxy-node-card-active .delay-pill.delay-medium label {
+    color: #B47300;
+}
+button.proxy-node-card.proxy-node-card-active .delay-pill.delay-bad label {
+    color: #DC3545;
+}
+button.proxy-node-card.proxy-node-card-active .delay-pill.delay-testing label {
+    color: #557489;
+}
+
+/* === 代理集合 Provider 卡片 === */
+.proxy-provider-card {
+    background-color: #FAF8F5;
+    border: 1px solid #D8D4C8;
+    border-radius: 10px;
+    padding: 6px 10px;
+    margin-bottom: 0px;
+}
+.proxy-provider-card:hover {
+    background-color: #FFFFFF;
+    border-color: #C3BEB4;
+}
+.proxy-provider-card-expanded, .proxy-provider-card-expanded:hover {
+    background-color: #FFFFFF;
+    border-color: #A09B91;
+    box-shadow: none;
+}
+.provider-traffic-label {
+    font-size: 11px;
+    color: #557489;
+}
+.provider-expire-label {
+    font-size: 11px;
+    color: #AA6E32;
+}
+.provider-traffic-bar {
+    border-radius: 2px;
+    min-height: 5px;
+}
+.provider-traffic-bar trough {
+    background-color: #E8E5DC;
+    border-radius: 2px;
+}
+.provider-traffic-bar progress {
+    background-color: #557489;
+    border-radius: 2px;
+}
+.provider-traffic-bar.provider-traffic-bar-high progress {
+    background-color: #B43C3C;
+}
+.metrics-vdivider {
+    background-color: #DDD9CE;
+    min-width: 1px;
+}
+
+/* === 运行指标标签 === */
+.metric-label {
+    font-size: 10px;
+    color: #5C636B;
+}
+.metric-value {
+    font-size: 10px;
+    font-weight: 600;
+    color: #22272D;
+}
+.proxy-group-grid-wrap {
+    background-color: #FFFFFF;
+    border-bottom-left-radius: 8px;
+    border-bottom-right-radius: 8px;
+}
+.nodes-empty-box {
+    background-color: transparent;
+}
+.nodes-empty-title {
+    font-size: 13px;
+    font-weight: bold;
+    color: #923D4D;
+}
+.nodes-empty-sub {
+    font-size: 11px;
+    color: #6E747C;
+}
+dialog.msgbox-dialog, .msgbox-dialog {
+    background-color: #ECEAE4;
+}
+.msgbox-body-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: #22272D;
+}
+.msgbox-body-desc {
+    font-size: 12px;
+    color: #464C53;
+}
+.msgbox-footer {
+    background-color: #ECEAE4;
+    border-top: none;
+}
+button.msgbox-btn {
+    border-radius: 8px;
+    padding: 4px 12px;
+    min-height: 34px;
+    margin: 0px 2px 2px 0px;
+    background-image: none;
+    border: 1px solid #201C30;
+    box-shadow: 2px 2px 0px #201C30;
+    transition: all 80ms ease;
+}
+button.msgbox-btn:active {
+    margin: 2px 0px 0px 2px;
+    box-shadow: none;
+}
+button.msgbox-btn label {
+    color: #FFFFFF;
+    font-weight: bold;
+    font-size: 12px;
+}
+button.msgbox-btn label.btn-lbl-en {
+    opacity: 0.85;
+}
+button.msgbox-btn image,
+button.msgbox-btn:hover image,
+button.msgbox-btn:active image,
+button.msgbox-btn:hover label,
+button.msgbox-btn:active label {
+    color: #FFFFFF;
+}
+button.msgbox-btn-stop {
+    background-color: #923D4D;
+    border: 1px solid #201C30;
+}
+button.msgbox-btn-stop:hover, button.msgbox-btn-stop:active {
+    background-color: #7D3241;
+    border-color: #201C30;
+}
+button.msgbox-btn-keep {
+    background-color: #527B5C;
+    border: 1px solid #201C30;
+}
+button.msgbox-btn-keep:hover, button.msgbox-btn-keep:active {
+    background-color: #44694D;
+    border-color: #201C30;
+}
+button.msgbox-btn-cancel {
+    background-color: #B87B3B;
+    border: 1px solid #201C30;
+}
+button.msgbox-btn-cancel:hover, button.msgbox-btn-cancel:active {
+    background-color: #9F682F;
+    border-color: #201C30;
+}
+progressbar.update-progress-bar trough {
+    background-color: #E2DFD6;
+    border: 1px solid #D8D4C8;
+    border-radius: 6px;
+    min-height: 10px;
+}
+progressbar.update-progress-bar progress {
+    background-color: #527B5C;
+    border-radius: 6px;
+    min-height: 10px;
+}
+.card-status-zh {
+    font-size: 13px;
+    font-weight: 600;
+}
+.card-status-en {
+    font-size: 10px;
+}
+"""
+
+
+CSS_GAME_MODE = """
+/* === 全局暗色基底 === */
+*:focus { outline-width: 0px; outline-style: none; outline-color: transparent; outline: none; }
+window, dialog, .dialog-vbox {
+    background-color: #171A1E;
+    background-image: none;
+}
+* {
+    font-family: "Noto Sans CJK SC", "Microsoft YaHei UI", sans-serif;
+    font-size: 14px;
+    color: #C6D0DB;
+    text-shadow: none;
+    -gtk-icon-shadow: none;
+    -gtk-icon-effect: none;
+}
+button, button:hover, button:active, button:focus, button:checked, button:backdrop, button:disabled,
+image, button image, button:hover image, button:active image, button:focus image, button:checked image, button:backdrop image, button:disabled image {
+    -gtk-icon-shadow: none;
+    -gtk-icon-effect: none;
+}
+
+/* === 侧栏 === */
+.gm-sidebar {
+    background-color: #13161A;
+    padding: 16px 0;
+}
+.gm-sidebar-btn {
+    background-image: none;
+    background-color: transparent;
+    border: none;
+    border-radius: 0;
+    padding: 12px 20px;
+    min-height: 36px;
+    box-shadow: none;
+    border-left: 3px solid transparent;
+    transition: all 150ms ease;
+}
+.gm-sidebar-btn label {
+    color: #76808C;
+    font-size: 14px;
+    font-weight: normal;
+    text-shadow: none;
+}
+.gm-sidebar-btn:hover {
+    background-color: #1F242B;
+}
+.gm-sidebar-btn:hover label {
+    color: #C6D0DB;
+}
+.gm-sidebar-btn.active {
+    background-color: #1F242B;
+    border-left: 3px solid #8B3647;
+}
+.gm-sidebar-btn.active label {
+    color: #FFFFFF;
+    font-weight: bold;
+}
+/* 焦点光晕 (手柄导航时) */
+.gm-sidebar-btn:focus {
+    box-shadow: inset 0 0 0 2px rgba(139, 54, 71, 0.6);
+    outline: none;
+}
+
+/* === 顶栏 === */
+.gm-topbar {
+    background-color: #13161A;
+    padding: 12px 24px;
+}
+.gm-topbar label.gm-title {
+    color: #FFFFFF;
+    font-size: 20px;
+    font-weight: bold;
+}
+.gm-topbar label.gm-hint {
+    color: #76808C;
+    font-size: 13px;
+}
+
+/* === 内容区 === */
+.gm-content {
+    background-color: #171A1E;
+    padding: 20px 32px;
+}
+
+/* === 卡片容器 (莫兰迪暗色精致微边框 + 投影) === */
+.gm-card {
+    background-color: #1F242B;
+    border: 1px solid #2B333E;
+    border-radius: 12px;
+    padding: 16px 20px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+}
+.gm-card label.gm-card-title {
+    color: #FFFFFF;
+    font-size: 15px;
+    font-weight: bold;
+}
+.gm-card label.gm-card-desc {
+    color: #76808C;
+    font-size: 12px;
+}
+
+/* === 常规按钮 (检查更新 / 启动服务 / 重启服务 - 石墨暗灰质感) === */
+button.gm-btn {
+    background-image: linear-gradient(to bottom, #363F4B 0%, #2B333E 100%);
+    background-color: #2B333E;
+    border: 1px solid #232A33;
+    border-bottom: 2px solid #1A2027;
+    border-radius: 8px;
+    padding: 8px 16px;
+    min-height: 36px;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.12), 0 2px 4px rgba(0,0,0,0.25);
+    transition: background 150ms ease, box-shadow 150ms ease;
+}
+button.gm-btn label {
+    color: #FFFFFF;
+    font-size: 13px;
+    font-weight: bold;
+}
+button.gm-btn:hover {
+    background-image: linear-gradient(to bottom, #404B59 0%, #343E4B 100%);
+    background-color: #343E4B;
+}
+button.gm-btn:active {
+    background-image: linear-gradient(to bottom, #232A33 0%, #1D232B 100%);
+    background-color: #1D232B;
+    border: 1px solid #1D232B;
+    border-top: 2px solid #14181E;
+    box-shadow: inset 0 2px 4px rgba(0,0,0,0.4);
+    padding: 8px 16px;
+}
+button.gm-btn:focus {
+    box-shadow: 0 0 0 2px #5E7A99, 0 0 8px rgba(94, 122, 153, 0.4);
+    outline: none;
+}
+button.gm-btn-update {
+    border-radius: 12px;
+}
+
+/* === 主要按钮 (打开面板 / WebUI - 莫兰迪板岩蓝) === */
+button.gm-btn-primary {
+    background-image: linear-gradient(to bottom, #4A5D70 0%, #3B4B5B 100%);
+    background-color: #3B4B5B;
+    border: 1px solid #2F3D4A;
+    border-bottom: 2px solid #232D37;
+    border-radius: 8px;
+    padding: 8px 16px;
+    min-height: 36px;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.18), 0 2px 4px rgba(0,0,0,0.3);
+    transition: background 150ms ease, box-shadow 150ms ease;
+}
+button.gm-btn-primary label {
+    color: #FFFFFF;
+    font-size: 13px;
+    font-weight: bold;
+}
+button.gm-btn-primary:hover {
+    background-image: linear-gradient(to bottom, #576D83 0%, #445668 100%);
+    background-color: #445668;
+}
+button.gm-btn-primary:active {
+    background-image: linear-gradient(to bottom, #2F3D4A 0%, #25303B 100%);
+    background-color: #25303B;
+    border: 1px solid #25303B;
+    border-top: 2px solid #1A232B;
+    box-shadow: inset 0 2px 4px rgba(0,0,0,0.4);
+    padding: 8px 16px;
+}
+button.gm-btn-primary:focus {
+    box-shadow: 0 0 0 2px #7A9AB8, 0 0 8px rgba(122, 154, 184, 0.5);
+    outline: none;
+}
+
+/* === 危险/停止按钮 (停止服务 - 莫兰迪复古酒红) === */
+button.gm-btn-danger {
+    background-image: linear-gradient(to bottom, #8B3647 0%, #762D3C 100%);
+    background-color: #762D3C;
+    border: 1px solid #5F212D;
+    border-bottom: 2px solid #481721;
+    border-radius: 8px;
+    padding: 8px 16px;
+    min-height: 36px;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.18), 0 2px 4px rgba(0,0,0,0.3);
+    transition: background 150ms ease, box-shadow 150ms ease;
+}
+button.gm-btn-danger label {
+    color: #FFFFFF;
+    font-size: 13px;
+    font-weight: bold;
+}
+button.gm-btn-danger:hover {
+    background-image: linear-gradient(to bottom, #9E4053 0%, #863444 100%);
+    background-color: #863444;
+}
+button.gm-btn-danger:active {
+    background-image: linear-gradient(to bottom, #5F212D 0%, #4E1924 100%);
+    background-color: #4E1924;
+    border: 1px solid #4E1924;
+    border-top: 2px solid #381018;
+    box-shadow: inset 0 2px 4px rgba(0,0,0,0.4);
+    padding: 8px 16px;
+}
+button.gm-btn-danger:focus {
+    box-shadow: 0 0 0 2px #B85065, 0 0 8px rgba(184, 80, 101, 0.5);
+    outline: none;
+}
+
+/* === 启动按钮 (暗色莫兰迪鼠尾草绿) === */
+button.gm-btn-success {
+    background-image: linear-gradient(to bottom, #547F5E 0%, #446A4D 100%);
+    background-color: #446A4D;
+    border: 1px solid #36553E;
+    border-bottom: 2px solid #273E2D;
+    border-radius: 8px;
+    padding: 8px 16px;
+    min-height: 36px;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.18), 0 2px 4px rgba(0,0,0,0.3);
+    transition: background 150ms ease, box-shadow 150ms ease;
+}
+button.gm-btn-success label {
+    color: #FFFFFF;
+    font-size: 13px;
+    font-weight: bold;
+}
+button.gm-btn-success:hover {
+    background-image: linear-gradient(to bottom, #60906C 0%, #4E7958 100%);
+    background-color: #4E7958;
+}
+button.gm-btn-success:active {
+    background-image: linear-gradient(to bottom, #36553E 0%, #2B4431 100%);
+    background-color: #2B4431;
+    border: 1px solid #2B4431;
+    border-top: 2px solid #1E3223;
+    box-shadow: inset 0 2px 4px rgba(0,0,0,0.4);
+    padding: 8px 16px;
+}
+button.gm-btn-success:focus {
+    box-shadow: 0 0 0 2px #6AA078, 0 0 8px rgba(106, 160, 120, 0.5);
+    outline: none;
+}
+
+/* === 重启按钮 (暗色莫兰迪琥珀橙) === */
+button.gm-btn-warning {
+    background-image: linear-gradient(to bottom, #BC7F3F 0%, #A26A30 100%);
+    background-color: #A26A30;
+    border: 1px solid #845524;
+    border-bottom: 2px solid #66401A;
+    border-radius: 8px;
+    padding: 8px 16px;
+    min-height: 36px;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.18), 0 2px 4px rgba(0,0,0,0.3);
+    transition: background 150ms ease, box-shadow 150ms ease;
+}
+button.gm-btn-warning label {
+    color: #FFFFFF;
+    font-size: 13px;
+    font-weight: bold;
+}
+button.gm-btn-warning:hover {
+    background-image: linear-gradient(to bottom, #CA8C4B 0%, #B07436 100%);
+    background-color: #B07436;
+}
+button.gm-btn-warning:active {
+    background-image: linear-gradient(to bottom, #845524 0%, #6D451C 100%);
+    background-color: #6D451C;
+    border: 1px solid #6D451C;
+    border-top: 2px solid #523313;
+    box-shadow: inset 0 2px 4px rgba(0,0,0,0.4);
+    padding: 8px 16px;
+}
+button.gm-btn-warning:focus {
+    box-shadow: 0 0 0 2px #D69856, 0 0 8px rgba(214, 152, 86, 0.5);
+    outline: none;
+}
+
+/* === 退出面板大按钮 (中性深板岩蓝) === */
+button.gm-btn-exit {
+    background-image: linear-gradient(to bottom, #4A5D70 0%, #3B4B5B 100%);
+    background-color: #3B4B5B;
+    border: 1px solid #2F3D4A;
+    border-bottom: 3px solid #232D37;
+    border-radius: 10px;
+    padding: 12px 24px;
+    min-height: 48px;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.2), 0 2px 6px rgba(0,0,0,0.35);
+    transition: background 150ms ease, box-shadow 150ms ease;
+}
+button.gm-btn-exit label {
+    color: #FFFFFF;
+    font-size: 16px;
+    font-weight: bold;
+}
+button.gm-btn-exit:hover {
+    background-image: linear-gradient(to bottom, #576D83 0%, #445668 100%);
+    background-color: #445668;
+}
+button.gm-btn-exit:active {
+    background-image: linear-gradient(to bottom, #2F3D4A 0%, #25303B 100%);
+    background-color: #25303B;
+    border: 1px solid #25303B;
+    border-top: 3px solid #1A232B;
+    box-shadow: inset 0 2px 4px rgba(0,0,0,0.4);
+}
+button.gm-btn-exit:focus {
+    box-shadow: 0 0 0 2px #7A9AB8, 0 0 8px rgba(122, 154, 184, 0.5);
+    outline: none;
+}
+
+/* === GameMode 胶囊选择器 === */
+.gm-segmented-box {
+    background-color: #16191E;
+    border: 1px solid #2B333E;
+    border-radius: 18px;
+    padding: 3px;
+}
+.gm-segmented-btn {
+    border-radius: 15px;
+    border: none;
+    background-image: none;
+    box-shadow: none;
+    padding: 4px 16px;
+    min-height: 32px;
+}
+.gm-segmented-btn:focus {
+    outline: none;
+    box-shadow: 0 0 0 2px #5E7A99;
+}
+.gm-segmented-btn.segmented-btn-active {
+    background-image: linear-gradient(to bottom, #8B3647 0%, #762D3C 100%);
+    background-color: #8B3647;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+.gm-segmented-btn.segmented-btn-active .seg-zh {
+    color: #FFFFFF;
+    font-weight: bold;
+    font-size: 13px;
+}
+.gm-segmented-btn.segmented-btn-active .seg-en {
+    color: #FCE7EC;
+    font-size: 10px;
+}
+.gm-segmented-btn.segmented-btn-inactive {
+    background-color: transparent;
+}
+.gm-segmented-btn.segmented-btn-inactive .seg-zh {
+    color: #8B949E;
+    font-weight: bold;
+    font-size: 13px;
+}
+.gm-segmented-btn.segmented-btn-inactive .seg-en {
+    color: #555E68;
+    font-size: 10px;
+}
+.gm-segmented-btn.segmented-btn-inactive:hover {
+    background-color: rgba(255, 255, 255, 0.06);
+}
+
+/* === GameMode 双行左对齐按钮标签 === */
+button.gm-btn .gm-btn-lbl-zh,
+button.gm-btn-primary .gm-btn-lbl-zh,
+button.gm-btn-danger .gm-btn-lbl-zh {
+    color: #FFFFFF;
+    font-size: 13px;
+    font-weight: bold;
+}
+button.gm-btn .gm-btn-lbl-en,
+button.gm-btn-primary .gm-btn-lbl-en,
+button.gm-btn-danger .gm-btn-lbl-en {
+    color: rgba(255, 255, 255, 0.75);
+    font-size: 10px;
+    font-weight: normal;
+}
+button.gm-btn-exit .gm-btn-lbl-zh {
+    color: #FFFFFF;
+    font-size: 16px;
+    font-weight: bold;
+}
+button.gm-btn-exit .gm-btn-lbl-en {
+    color: rgba(255, 255, 255, 0.8);
+    font-size: 11px;
+    font-weight: normal;
+}
+
+/* === GameMode 状态卡片指示器 === */
+.gm-status-dot {
+    font-size: 15px;
+}
+.gm-status-zh {
+    font-size: 13px;
+    font-weight: bold;
+}
+.gm-status-en {
+    font-size: 10px;
+}
+
+/* === 开关 (Switch) - GUI 莫兰迪圆角滑块风格 === */
+switch, switch:focus, switch slider, switch:focus slider {
+    outline: none;
+    outline-width: 0px;
+    outline-style: none;
+    outline-color: transparent;
+    -gtk-outline-radius: 0px;
+}
+switch, switch *, switch label, switch image {
+    font-size: 0px;
+    color: transparent;
+    -gtk-icon-source: none;
+    text-shadow: none;
+}
+switch, switch.gm-tun-switch {
+    background-color: #262D36;
+    border: 1px solid #36404E;
+    border-radius: 13px;
+    min-width: 44px;
+    min-height: 22px;
+    font-size: 0;
+    color: transparent;
+    -gtk-icon-source: none;
+    transition: all 150ms ease;
+}
+switch:checked, switch.gm-tun-switch:checked {
+    background-color: #8B3647;
+    border-color: #722B39;
+}
+switch slider, switch:checked slider, switch.gm-tun-switch slider, switch.gm-tun-switch:checked slider {
+    background-color: #FFFFFF;
+    background-image: none;
+    border-radius: 11px;
+    min-width: 18px;
+    min-height: 18px;
+    margin: 1px;
+    border: 1px solid #B0BAC6;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.3);
+    outline: none;
+    -gtk-outline-radius: 0px;
+}
+switch:focus, switch.gm-tun-switch:focus {
+    box-shadow: 0 0 0 2px #5E7A99, 0 0 8px rgba(94, 122, 153, 0.4);
+    outline: none;
+}
+switch:disabled,
+switch:disabled:checked,
+switch.gm-tun-switch:disabled,
+switch.gm-tun-switch:disabled:checked {
+    background-color: #20262E;
+    background-image: none;
+    border-color: #2D3540;
+    opacity: 0.45;
+}
+switch:disabled slider,
+switch:disabled:checked slider,
+switch.gm-tun-switch:disabled slider,
+switch.gm-tun-switch:disabled:checked slider {
+    background-color: #555E6B;
+    border-color: #3B4450;
+    box-shadow: none;
+}
+.gm-card:disabled {
+    opacity: 0.5;
+}
+.gm-row-title:disabled {
+    color: #6B7280;
+}
+button.gm-btn:disabled,
+button.gm-btn-primary:disabled,
+button.gm-btn-success:disabled,
+button.gm-btn-warning:disabled,
+button.gm-btn-danger:disabled {
+    background-color: #1F242B;
+    background-image: none;
+    border-color: #2B333E;
+    color: #555E6B;
+    opacity: 0.5;
+    box-shadow: none;
+}
+button.gm-btn:disabled label,
+button.gm-btn-primary:disabled label,
+button.gm-btn-success:disabled label,
+button.gm-btn-warning:disabled label,
+button.gm-btn-danger:disabled label {
+    color: #555E6B;
+}
+
+/* === 输入框 === */
+entry {
+    background-color: #262D36;
+    background-image: none;
+    color: #C6D0DB;
+    border: 1px solid #36404E;
+    border-radius: 6px;
+    padding: 6px 10px;
+    min-height: 28px;
+    font-size: 13px;
+}
+entry:focus {
+    border-color: #5E7A99;
+    box-shadow: 0 0 0 2px rgba(94, 122, 153, 0.4);
+}
+entry placeholder {
+    color: #76808C;
+}
+
+/* === 分割线 === */
+separator {
+    background-color: #2B333E;
+    min-height: 1px;
+}
+
+/* === 底部提示栏 === */
+.gm-bottombar {
+    background-color: #13161A;
+    padding: 8px 24px;
+}
+.gm-bottombar label {
+    color: #76808C;
+    font-size: 12px;
+}
+.gm-bottombar label.gm-key-hint {
+    color: #C6D0DB;
+    font-weight: bold;
+    font-size: 12px;
+}
+
+/* === Toast (莫兰迪暗色板岩蓝风格) === */
+.toast-box {
+    background-color: rgba(59, 75, 91, 0.95);
+    border: 1px solid #4A5D70;
+    border-radius: 20px;
+    padding: 8px 24px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+}
+.toast-box label {
+    color: white;
+    font-weight: bold;
+    font-size: 13px;
+}
+
+/* === 节点名称悬浮气泡 (对标 dekisugiwin NodeBubbleToolTip) === */
+popover.node-bubble-popover {
+    background-color: #FAF8F5;
+    color: #2D3339;
+    border: 1px solid #D8D4C8;
+    border-radius: 6px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+    padding: 3px 6px;
+}
+popover.node-bubble-popover > * {
+    background-color: transparent;
+}
+.node-bubble-label {
+    font-size: 11px;
+    font-weight: 500;
+    color: #2D3339;
+}
+
+/* === 状态指示器 === */
+.gm-status-dot-running {
+    color: #3CB371;
+}
+.gm-status-dot-stopped {
+    color: #DC3545;
+}
+
+/* === 行项目 (设置项行) === */
+.gm-row {
+    padding: 8px 0;
+}
+.gm-row label.gm-row-label {
+    color: #C6D0DB;
+    font-size: 14px;
+}
+.gm-row label.gm-row-desc {
+    color: #76808C;
+    font-size: 12px;
+}
+
+/* 防止 popover/dialog 主题污染 */
+popover, popover > *, messagedialog, messagedialog > * {
+    background-color: #23282E;
+    color: #C6D0DB;
+}
+
+/* === 全局 Tooltip 悬浮气泡 (游戏模式暗色基底，清晰高对比度) === */
+tooltip,
+tooltip.background,
+tooltip.csd,
+tooltip window,
+window.background.tooltip,
+.tooltip {
+    background-color: #23282E;
+    background-image: none;
+    color: #C6D0DB;
+    border: 1px solid #3A424D;
+    border-radius: 6px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+    padding: 6px 10px;
+}
+tooltip.csd > decoration {
+    background-color: #23282E;
+    border: 1px solid #3A424D;
+    border-radius: 6px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+tooltip * {
+    background-color: transparent;
+    color: #C6D0DB;
+}
+tooltip label {
+    background-color: transparent;
+    color: #C6D0DB;
+    font-size: 12px;
+    padding: 2px 4px;
+}
+
+/* 编辑器弹窗 (游戏模式) */
+.editor-window {
+    background-color: #1A1F24;
+}
+.editor-textview, textview, textview text {
+    background-color: #23282E;
+    color: #C6D0DB;
+}
+
+button label {
+    margin-bottom: 0;
+}
+
+/* === 游戏模式顶栏 (Game Mode Topbar) === */
+.gm-topbar {
+    background-color: #13161A;
+    border-bottom: 1px solid #23282E;
+    padding: 6px 20px;
+    min-height: 48px;
+}
+.gm-topbar-title {
+    color: #FFFFFF;
+    font-size: 16px;
+    font-weight: bold;
+    letter-spacing: 0.5px;
+}
+.gm-topbar-badge {
+    background-color: #1A1F26;
+    border: 1px solid #28323F;
+    border-radius: 6px;
+    padding: 2px 8px;
+}
+.gm-topbar-badge label {
+    font-size: 11px;
+    font-weight: bold;
+}
+.gm-topbar-tabs {
+    background-color: #16191E;
+    border: 1px solid #2B333E;
+    border-radius: 20px;
+    padding: 3px;
+}
+.gm-topbar-tab-btn {
+    background-image: none;
+    background-color: transparent;
+    border: none;
+    border-radius: 17px;
+    box-shadow: none;
+    padding: 3px 18px;
+    min-height: 32px;
+    transition: all 120ms ease;
+}
+.gm-topbar-tab-btn:hover {
+    background-color: rgba(255, 255, 255, 0.05);
+}
+.gm-topbar-tab-btn.active {
+    background-image: linear-gradient(to bottom, #8B3647 0%, #762D3C 100%);
+    background-color: #8B3647;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+.gm-topbar-tab-btn .tab-zh {
+    font-size: 12px;
+    font-weight: bold;
+    color: #8B949E;
+}
+.gm-topbar-tab-btn .tab-en {
+    font-size: 9px;
+    color: #555E68;
+}
+.gm-topbar-tab-btn.active .tab-zh {
+    color: #FFFFFF;
+}
+.gm-topbar-tab-btn.active .tab-en {
+    color: #FCE7EC;
+}
+.gm-key-badge {
+    background-color: #262D36;
+    border: 1px solid #36414E;
+    border-radius: 4px;
+    padding: 0 5px;
+    font-size: 9px;
+    font-weight: bold;
+    color: #8B949E;
+}
+.gm-topbar-tab-btn.active .gm-key-badge {
+    background-color: rgba(255, 255, 255, 0.2);
+    border-color: rgba(255, 255, 255, 0.3);
+    color: #FFFFFF;
+}
+button.gm-btn-top-exit {
+    padding: 4px 14px;
+    min-height: 32px;
+    border-radius: 6px;
+}
+
+/* === 游戏模式暗色导航轨 (Dark Navigation Rail - Card Style) === */
+.nav-rail-box {
+    background-color: #1F242B;
+    border: 1px solid #2B333E;
+    border-radius: 12px;
+    padding: 8px 4px;
+}
+.nav-rail-btn {
+    border: none;
+    border-radius: 8px;
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
+    padding: 6px 4px;
+    min-width: 52px;
+    min-height: 60px;
+}
+.nav-rail-btn:hover {
+    background-color: rgba(255, 255, 255, 0.08);
+    background-image: none;
+    box-shadow: none;
+}
+.nav-rail-btn:focus {
+    box-shadow: 0 0 0 2px #5E7A99, 0 0 8px rgba(94, 122, 153, 0.4);
+    outline: none;
+}
+.nav-rail-btn-active, .nav-rail-btn-active:hover {
+    background-color: #8B3647;
+    background-image: none;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+}
+.nav-rail-btn .nav-lbl-zh {
+    font-size: 11.5px;
+    font-weight: bold;
+    color: #8B949E;
+}
+.nav-rail-btn .nav-lbl-en {
+    font-size: 9px;
+    font-weight: bold;
+    color: #555E68;
+}
+.nav-rail-btn:hover .nav-lbl-zh {
+    color: #C9D1D9;
+}
+.nav-rail-btn:hover .nav-lbl-en {
+    color: #8B949E;
+}
+.nav-rail-btn-active .nav-lbl-zh, .nav-rail-btn-active:hover .nav-lbl-zh {
+    color: #FFFFFF;
+}
+.nav-rail-btn-active .nav-lbl-en, .nav-rail-btn-active:hover .nav-lbl-en {
+    color: #FCE7EC;
+}
+
+/* === 状态指标样式 (Game Mode Status Metrics) === */
+.gm-metric-label {
+    font-size: 12px;
+    color: #8B949E;
+    font-weight: normal;
+}
+.gm-metric-value {
+    font-size: 12px;
+    font-weight: bold;
+    color: #E6EDF3;
+}
+
+/* === 游戏模式暗色节点管理视图 (Dark Nodes View) === */
+.nodes-top-bar {
+    padding: 8px 16px;
+    border-bottom: 1px solid #23282E;
+    margin-bottom: 8px;
+}
+
+.pill-tab-btn {
+    background-color: #16191E;
+    border: 1px solid #2B333E;
+    border-radius: 8px;
+    padding: 3px 14px;
+    min-height: 36px;
+    transition: all 120ms ease;
+}
+.pill-tab-btn:hover {
+    background-color: #202630;
+    border-color: #384250;
+}
+.pill-tab-btn-active, .pill-tab-btn-active:hover {
+    background-color: #8B3647;
+    background-image: linear-gradient(to bottom, #8B3647 0%, #762D3C 100%);
+    border-color: #8B3647;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+.pill-tab-btn .pill-zh {
+    font-size: 11px;
+    font-weight: bold;
+    color: #8B949E;
+}
+.pill-tab-btn .pill-en {
+    font-size: 8.5px;
+    color: #555E68;
+}
+.pill-tab-btn-active .pill-zh {
+    color: #FFFFFF;
+}
+.pill-tab-btn-active .pill-en {
+    color: #FCE7EC;
+}
+.pill-tab-badge {
+    background-color: #232A33;
+    color: #8B949E;
+    border-radius: 5px;
+    padding: 1px 5px;
+    min-width: 14px;
+    min-height: 16px;
+    font-size: 10px;
+    font-weight: bold;
+}
+button.pill-tab-btn.pill-tab-btn-active .pill-tab-badge, .pill-tab-btn-active .pill-tab-badge {
+    background-color: rgba(255, 255, 255, 0.25);
+    color: #FFFFFF;
+}
+button.pill-tab-btn:focus, .pill-tab-btn:focus {
+    outline: none;
+    border-color: #E5A93C;
+    box-shadow: 0 0 0 2px #E5A93C, 0 0 10px rgba(229, 169, 60, 0.6);
+}
+
+/* 出站模式开关 */
+.outbound-mode-box {
+    background-color: #16191E;
+    border: 1px solid #2B333E;
+    border-radius: 8px;
+    padding: 2px;
+}
+.outbound-mode-btn {
+    border: none;
+    border-radius: 6px;
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
+    padding: 2px 16px;
+    min-width: 64px;
+    min-height: 28px;
+}
+.outbound-mode-btn:hover {
+    background-color: #232A33;
+}
+.outbound-mode-btn-active, .outbound-mode-btn-active:hover {
+    background-color: #8B3647;
+    background-image: linear-gradient(to bottom, #8B3647 0%, #762D3C 100%);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+button.outbound-mode-btn:focus, .outbound-mode-btn:focus {
+    outline: none;
+    border-color: #E5A93C;
+    box-shadow: 0 0 0 2px #E5A93C, 0 0 10px rgba(229, 169, 60, 0.6);
+}
+.outbound-mode-btn .mode-zh {
+    font-size: 11px;
+    font-weight: bold;
+    color: #8B949E;
+}
+.outbound-mode-btn .mode-en {
+    font-size: 8.5px;
+    color: #555E68;
+}
+.outbound-mode-btn-active .mode-zh {
+    color: #FFFFFF;
+}
+.outbound-mode-btn-active .mode-en {
+    color: #FCE7EC;
+}
+
+/* 代理组卡片 */
+.proxy-group-card {
+    background-color: #1F242B;
+    border: 1px solid #2B333E;
+    border-radius: 8px;
+    margin-bottom: 8px;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+.proxy-group-card-expanded {
+    background-color: #252C35;
+    border-color: #3D4857;
+}
+.proxy-group-header {
+    min-height: 36px;
+    padding: 4px 10px;
+}
+button.group-header-btn, .group-header-btn {
+    background: transparent;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    padding: 2px 4px;
+    border-radius: 4px;
+}
+button.group-header-btn:hover, .group-header-btn:hover {
+    background: transparent;
+    background-color: rgba(255, 255, 255, 0.05);
+    border: none;
+    box-shadow: none;
+}
+button.group-header-btn:active, .group-header-btn:active {
+    background: transparent;
+    background-color: rgba(255, 255, 255, 0.08);
+    border: none;
+    box-shadow: none;
+}
+button.group-header-btn:focus, .group-header-btn:focus {
+    outline: none;
+    border: 1px solid #E5A93C;
+    box-shadow: 0 0 0 2px #E5A93C, 0 0 10px rgba(229, 169, 60, 0.6);
+    background-color: rgba(229, 169, 60, 0.1);
+}
+.proxy-group-title {
+    font-size: 12.5px;
+    font-weight: bold;
+    color: #FFFFFF;
+}
+.proxy-group-active-node {
+    font-size: 11px;
+    font-weight: bold;
+    color: #C6D0DB;
+}
+.proxy-type-badge {
+    background-color: #262D36;
+    color: #7A9AB8;
+    font-size: 9px;
+    font-weight: bold;
+    border-radius: 4px;
+    padding: 1px 5px;
+}
+.mini-action-btn {
+    border: 1px solid #2B333E;
+    border-radius: 4px;
+    background-color: #28303B;
+    background-image: none;
+    box-shadow: none;
+    padding: 0;
+    min-width: 24px;
+    min-height: 24px;
+    transition: all 80ms ease;
+}
+.mini-action-btn:hover {
+    background-color: #343E4B;
+    border-color: #404B59;
+}
+.mini-action-btn:active {
+    background-color: #1D232B;
+}
+button.mini-action-btn:focus, .mini-action-btn:focus {
+    outline: none;
+    border-color: #E5A93C;
+    box-shadow: 0 0 0 2px #E5A93C, 0 0 10px rgba(229, 169, 60, 0.6);
+}
+
+/* 代理节点卡片 */
+button.proxy-node-card {
+    background-color: #171B20;
+    background-image: none;
+    border: 1px solid #28303B;
+    border-radius: 6px;
+    box-shadow: none;
+    padding: 4px 8px;
+    min-height: 44px;
+    transition: all 80ms ease;
+}
+button.proxy-node-card:hover {
+    background-color: #222831;
+    border-color: #36414E;
+}
+button.proxy-node-card.proxy-node-card-active,
+button.proxy-node-card.proxy-node-card-active:hover {
+    background-color: #8B3647;
+    background-image: linear-gradient(to bottom, #8B3647 0%, #762D3C 100%);
+    border-color: #8B3647;
+    box-shadow: 0 2px 6px rgba(139, 54, 71, 0.4);
+}
+button.proxy-node-card:focus,
+button.proxy-node-card.proxy-node-card-active:focus,
+.proxy-node-card:focus {
+    outline: none;
+    border-color: #E5A93C;
+    box-shadow: 0 0 0 3px #E5A93C, 0 0 14px rgba(229, 169, 60, 0.7);
+}
+button.proxy-node-card .proxy-node-name {
+    font-size: 11px;
+    font-weight: bold;
+    color: #C6D0DB;
+}
+button.proxy-node-card.proxy-node-card-active .proxy-node-name {
+    color: #FFFFFF;
+}
+button.proxy-node-card .proxy-node-type-label {
+    font-size: 9px;
+    color: #76808C;
+}
+button.proxy-node-card.proxy-node-card-active .proxy-node-type-label {
+    color: #E0B0B8;
+}
+.delay-pill {
+    background-color: #23282F;
+    border: 1px solid #303742;
+    border-radius: 8px;
+    padding: 1px 6px;
+    font-size: 9px;
+    font-weight: bold;
+}
+.delay-pill:hover {
+    background-color: #333A44;
+    border-color: #444E5C;
+}
+.delay-pill label {
+    font-size: 9px;
+    font-weight: bold;
+    color: #8B949E;
+}
+.delay-pill.delay-good {
+    background-color: rgba(25, 135, 84, 0.22);
+    border-color: rgba(52, 211, 153, 0.35);
+}
+.delay-pill.delay-good label {
+    color: #34D399;
+}
+.delay-pill.delay-medium {
+    background-color: rgba(245, 158, 11, 0.22);
+    border-color: rgba(251, 191, 36, 0.35);
+}
+.delay-pill.delay-medium label {
+    color: #FBBF24;
+}
+.delay-pill.delay-bad {
+    background-color: rgba(220, 53, 69, 0.24);
+    border-color: rgba(248, 113, 113, 0.40);
+}
+.delay-pill.delay-bad label {
+    color: #F87171;
+}
+.delay-pill.delay-testing {
+    background-color: rgba(85, 116, 137, 0.25);
+    border-color: rgba(137, 164, 184, 0.35);
+}
+.delay-pill.delay-testing label {
+    color: #89A4B8;
+}
+button.proxy-node-card.proxy-node-card-active .delay-pill {
+    background-color: #FFFFFF;
+    border-color: #FFFFFF;
+}
+button.proxy-node-card.proxy-node-card-active .delay-pill:hover {
+    background-color: #F8EDEF;
+    border-color: #F8EDEF;
+}
+button.proxy-node-card.proxy-node-card-active .delay-pill label {
+    color: #8B3647;
+    font-weight: bold;
+}
+button.proxy-node-card.proxy-node-card-active .delay-pill.delay-good label {
+    color: #198754;
+}
+button.proxy-node-card.proxy-node-card-active .delay-pill.delay-medium label {
+    color: #B47300;
+}
+button.proxy-node-card.proxy-node-card-active .delay-pill.delay-bad label {
+    color: #DC3545;
+}
+button.proxy-node-card.proxy-node-card-active .delay-pill.delay-testing label {
+    color: #557489;
+}
+
+/* 代理集合卡片 */
+.proxy-provider-card {
+    background-color: #1F242B;
+    border: 1px solid #2B333E;
+    border-radius: 8px;
+    padding: 8px 12px;
+    margin-bottom: 8px;
+}
+.proxy-provider-card-expanded {
+    background-color: #252C35;
+    border-color: #3D4857;
+}
+.provider-traffic-label {
+    font-size: 10.5px;
+    color: #89A4B8;
+}
+.provider-expire-label {
+    font-size: 10.5px;
+    color: #E5A93C;
+}
+.provider-traffic-bar trough {
+    background-color: #262D36;
+    border-radius: 3px;
+}
+.provider-traffic-bar progress {
+    background-color: #557489;
+    border-radius: 3px;
+}
+.provider-traffic-bar.provider-traffic-bar-high progress {
+    background-color: #DC3545;
+}
+
+/* 运行指标标签 (暗色) */
+.metric-label {
+    font-size: 11px;
+    color: #8B949E;
+}
+.metric-value {
+    font-size: 11px;
+    font-weight: bold;
+    color: #FFFFFF;
+}
+
+/* 暗色滚动条 */
+scrollbar trough {
+    background-color: #171A1E;
+}
+scrollbar slider {
+    background-color: #2F3946;
+    border-radius: 4px;
+}
+scrollbar slider:hover {
+    background-color: #435163;
+}
+.proxy-group-grid-wrap {
+    background-color: #252C35;
+    border-bottom-left-radius: 8px;
+    border-bottom-right-radius: 8px;
+}
+.nodes-empty-box {
+    background-color: transparent;
+}
+.nodes-empty-title {
+    font-size: 16px;
+    font-weight: bold;
+    color: #EF4444;
+}
+.nodes-empty-sub {
+    font-size: 13px;
+    color: #8B949E;
+}
+dialog.msgbox-dialog, .msgbox-dialog, dialog.msgbox-dialog .dialog-vbox {
+    background-color: #ECEAE4;
+}
+.msgbox-body-title {
+    font-size: 13px;
+    font-weight: bold;
+    color: #2D3339;
+}
+.msgbox-body-desc {
+    font-size: 12px;
+    color: #52585E;
+}
+.msgbox-footer {
+    background-color: #ECEAE4;
+    border-top: none;
+}
+button.msgbox-btn {
+    border-radius: 10px;
+    padding: 4px 12px;
+    min-height: 36px;
+    background-image: none;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+button.msgbox-btn label {
+    color: #FFFFFF;
+    font-weight: bold;
+    font-size: 12px;
+}
+button.msgbox-btn label.btn-lbl-en {
+    opacity: 0.85;
+}
+button.msgbox-btn image,
+button.msgbox-btn:hover image,
+button.msgbox-btn:active image,
+button.msgbox-btn:hover label,
+button.msgbox-btn:active label {
+    color: #FFFFFF;
+}
+button.msgbox-btn-stop {
+    background-color: #923D4D;
+    border: 1px solid #752E3B;
+}
+button.msgbox-btn-stop:hover {
+    background-color: #A24557;
+}
+button.msgbox-btn-keep {
+    background-color: #527B5C;
+    border: 1px solid #3F6146;
+}
+button.msgbox-btn-keep:hover {
+    background-color: #5D8B68;
+}
+button.msgbox-btn-cancel {
+    background-color: #B87B3B;
+    border: 1px solid #94602B;
+}
+button.msgbox-btn-cancel:hover {
+    background-color: #C78744;
+}
+"""
+
+
+SVG_DASHBOARD = '<svg xmlns="http://www.w3.org/2000/svg" width="21" height="21" viewBox="0 0 24 24"><path fill="none" stroke="{COLOR}" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2 5a2 2 0 0 1 2-2h6v18H4a2 2 0 0 1-2-2zm12-2h6a2 2 0 0 1 2 2v5h-8zm0 11h8v5a2 2 0 0 1-2 2h-6z"/></svg>'
+
+
+SVG_NODES = '<svg xmlns="http://www.w3.org/2000/svg" width="21" height="21" viewBox="0 0 36 36"><path fill="{COLOR}" d="M10.5 34.29L2 29.39v-9.81l8.5-4.9l8.5 4.9v9.81ZM4 28.23L10.5 32l6.5-3.77v-7.49L10.5 17L4 20.74Z"/><path fill="{COLOR}" d="m25.5 34.29l-8.5-4.9v-9.81l8.5-4.9l8.5 4.9v9.81ZM19 28.23L25.5 32l6.5-3.77v-7.49L25.5 17L19 20.74Z"/><path fill="{COLOR}" d="m18 21.32l-8.5-4.9V6.61l8.5-4.9l8.5 4.9v9.81Zm-6.5-6.06L18 19l6.5-3.75V7.77L18 4l-6.5 3.77Z"/><path fill="none" d="M0 0h36v36H0z"/></svg>'
+
+
+SVG_WEBUI = '<svg xmlns="http://www.w3.org/2000/svg" width="21" height="21" viewBox="0 0 24 24"><path fill="none" stroke="{COLOR}" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6m-7 1l9-9m-5 0h5v5"/></svg>'
+
+
+SVG_UPDATE = '<svg xmlns="http://www.w3.org/2000/svg" width="21" height="21" viewBox="0 0 24 24"><path fill="none" stroke="{COLOR}" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 11A8.1 8.1 0 0 0 4.5 9M4 5v4h4m-4 4a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/></svg>'
+
+
+SVG_GAMEPAD = '<svg xmlns="http://www.w3.org/2000/svg" width="21" height="21" viewBox="0 0 24 24"><path fill="none" stroke="{COLOR}" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 12h4m-2-2v4m7-1h.01M18 11h.01M5.5 7h13A3.5 3.5 0 0 1 22 10.5l-1 6A3 3 0 0 1 18 19a2.8 2.8 0 0 1-2.2-1.1l-1.3-1.4h-5l-1.3 1.4A2.8 2.8 0 0 1 6 19a3 3 0 0 1-3-2.5l-1-6A3.5 3.5 0 0 1 5.5 7Z"/></svg>'
+
+
+SVG_LIGHTNING = '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24"><path fill="{COLOR}" d="M13 2L3 14h8l-2 8l10-12h-8z"/></svg>'
+
+
+SVG_CHEVRON_DOWN = '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24"><path fill="none" stroke="{COLOR}" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="m6 9 6 6 6-6"/></svg>'
+
+
+SVG_CHEVRON_UP = '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24"><path fill="none" stroke="{COLOR}" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="m18 15-6-6-6 6"/></svg>'
+
+
+SVG_REFRESH = '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24"><path fill="none" stroke="{COLOR}" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 11A8.1 8.1 0 0 0 4.5 9M4 5v4h4m-4 4a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/></svg>'
+
+
+SVG_WIN_MINIMIZE = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12"><path fill="none" stroke="{COLOR}" stroke-width="1.2" stroke-linecap="round" d="M2 6.5h8"/></svg>'
+
+
+SVG_WIN_CLOSE = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12"><path fill="none" stroke="{COLOR}" stroke-width="1.2" stroke-linecap="round" d="M2.5 2.5l7 7m0-7l-7 7"/></svg>'
+
+
+_SVG_BTN_BOX_FRAME = '<rect x="2.25" y="2.25" width="15.5" height="15.5" rx="3.2" fill="none" stroke="{COLOR}" stroke-width="1.5"/>'
+
+
+def _boxed_btn_svg(inner_markup):
+    return f'<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20">{_SVG_BTN_BOX_FRAME}{inner_markup}</svg>'
+
+
+BOXED_BTN_ICON_SVGS = {
+    "document-save-symbolic": _boxed_btn_svg('<path fill="none" stroke="{COLOR}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M6.0 10.3l2.8 2.8 5.4-5.8"/>'),
+    "object-select-symbolic": _boxed_btn_svg('<path fill="none" stroke="{COLOR}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M6.0 10.3l2.8 2.8 5.4-5.8"/>'),
+    "edit-undo-symbolic": _boxed_btn_svg('<path fill="none" stroke="{COLOR}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M8.5 6.2L5.7 8.8l2.8 2.6"/><path fill="none" stroke="{COLOR}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M6.2 8.8h5.3a2.6 2.6 0 1 1 0 5.2H8.0"/>'),
+    "folder-download-symbolic": _boxed_btn_svg('<path fill="none" stroke="{COLOR}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M10.0 5.6v8.2m-3.5-3.5L10.0 14.0l3.5-3.7"/>'),
+    "view-refresh-symbolic": _boxed_btn_svg('<path fill="none" stroke="{COLOR}" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" d="M14.0 9.3A4.1 4.1 0 0 0 6.8 7.3M6.3 5.7v2.2h2.2M6.0 10.7a4.1 4.1 0 0 0 7.2 2.0m.5 1.6v-2.2h-2.2"/>'),
+    "media-playback-stop-symbolic": _boxed_btn_svg('<rect x="7" y="7" width="6" height="6" rx="1" fill="{COLOR}"/>'),
+    "media-playback-start-symbolic": _boxed_btn_svg('<path fill="{COLOR}" d="M8.0 6.3l6.0 3.7-6.0 3.7z"/>'),
+    "window-close-symbolic": _boxed_btn_svg('<path fill="none" stroke="{COLOR}" stroke-width="1.8" stroke-linecap="round" d="M6.8 6.8l6.4 6.4m0-6.4l-6.4 6.4"/>'),
+    "appointment-soon-symbolic": _boxed_btn_svg('<circle cx="10" cy="10" r="4.3" fill="none" stroke="{COLOR}" stroke-width="1.5"/><path fill="none" stroke="{COLOR}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M10 7.5v2.6l1.8 1.1"/>'),
+    "software-update-available-symbolic": _boxed_btn_svg('<path fill="{COLOR}" d="M11.0 5.2L6.5 10.8h3.3l-0.8 4.0 4.5-5.6h-3.3z"/>'),
+    "application-exit-symbolic": _boxed_btn_svg('<path fill="none" stroke="{COLOR}" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" d="M9.2 6.3H6.8v7.4h2.4M11.3 7.8l2.4 2.2-2.4 2.2M13.5 10H8.8"/>'),
+}
+
+
+def _hex_to_rgb(hex_str):
+    h = hex_str.lstrip("#")
+    return tuple(int(h[i:i+2], 16) / 255.0 for i in (0, 2, 4))

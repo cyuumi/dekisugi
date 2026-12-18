@@ -1,0 +1,504 @@
+"""Dekisugi module: ui/dialogs.py."""
+
+import math
+import shutil
+import subprocess
+
+from dekisugi_app.common.constants import _T, _clean_subprocess_env, is_game_mode_active, log_app_error
+from dekisugi_app.common.system_linux import build_password_required_message
+from dekisugi_app.common.theme import _hex_to_rgb
+from dekisugi_app.ui.gtk_compat import (
+    GLib,
+    Gtk,
+    GtkSource,
+    HAS_GTKSOURCE,
+    Pango,
+    cairo,
+)
+from dekisugi_app.ui.widgets import make_boxed_btn_image
+
+class CodeEditorDialog(Gtk.Dialog):
+    def __init__(self, parent, title, initial_text, restore_callback, save_callback):
+        vis_parent = parent if (parent and parent.get_visible()) else None
+        super().__init__(title=title, transient_for=vis_parent, flags=0)
+        if vis_parent:
+            self.set_destroy_with_parent(True)
+            self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
+        else:
+            self.set_position(Gtk.WindowPosition.CENTER)
+        self.set_modal(True)
+        
+        hb = Gtk.HeaderBar()
+        hb.set_show_close_button(True)
+        hb.set_title(title)
+        hb.get_style_context().add_class("titlebar")
+        self.set_titlebar(hb)
+        self.hb = hb
+        hb.show_all()
+        
+        self.set_default_size(600, 500)
+        self.set_border_width(4)
+        self.get_style_context().add_class("editor-window")
+        
+        Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", False)
+        self.restore_callback = restore_callback
+        self.save_callback = save_callback
+
+        content_area = self.get_content_area()
+        content_area.set_spacing(0)
+
+        overlay = Gtk.Overlay()
+        content_area.pack_start(overlay, True, True, 0)
+
+        main_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+
+        scrolled = Gtk.ScrolledWindow()
+        scrolled.set_hexpand(True)
+        scrolled.set_vexpand(True)
+        scrolled.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+
+        if HAS_GTKSOURCE:
+            self.buffer = GtkSource.Buffer()
+            manager = GtkSource.LanguageManager.get_default()
+            language = manager.get_language("yaml")
+            if language:
+                self.buffer.set_language(language)
+
+            style_manager = GtkSource.StyleSchemeManager.get_default()
+            scheme = style_manager.get_scheme("classic")
+            if scheme:
+                self.buffer.set_style_scheme(scheme)
+
+            self.textview = GtkSource.View.new_with_buffer(self.buffer)
+            self.textview.set_show_line_numbers(True)
+            self.textview.set_auto_indent(True)
+            self.textview.set_highlight_current_line(True)
+            self.textview.set_insert_spaces_instead_of_tabs(True)
+            self.textview.set_tab_width(2)
+        else:
+            self.buffer = Gtk.TextBuffer()
+            self.textview = Gtk.TextView.new_with_buffer(self.buffer)
+
+        self.textview.set_wrap_mode(Gtk.WrapMode.NONE)
+        font_desc = Pango.FontDescription.from_string("Monospace 11")
+        self.textview.modify_font(font_desc)
+        self.textview.get_style_context().add_class("editor-textview")
+
+        self.buffer.set_text(initial_text)
+
+        scrolled.add(self.textview)
+        main_box.pack_start(scrolled, True, True, 0)
+
+        btn_box = Gtk.Box(spacing=2)
+        btn_box.set_halign(Gtk.Align.CENTER)
+
+        sg = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
+
+        btn_save = Gtk.Button()
+        btn_save.get_style_context().add_class("btn-primary")
+        btn_save.connect("clicked", self._on_save)
+        sg.add_widget(btn_save)
+
+        box_save = Gtk.Box(spacing=3)
+        box_save.set_halign(Gtk.Align.CENTER)
+        box_save.pack_start(make_boxed_btn_image("document-save-symbolic", 18), False, False, 0)
+        lbl_save = Gtk.Label(label=_T("保存", is_placeholder=True))
+        lbl_save.set_margin_top(0)
+        lbl_save.set_margin_bottom(0)
+        box_save.pack_start(lbl_save, False, False, 0)
+        btn_save.add(box_save)
+
+        btn_restore = Gtk.Button()
+        btn_restore.get_style_context().add_class("btn-danger")
+        btn_restore.connect("clicked", self._on_restore)
+        sg.add_widget(btn_restore)
+
+        box_restore = Gtk.Box(spacing=3)
+        box_restore.set_halign(Gtk.Align.CENTER)
+        box_restore.pack_start(make_boxed_btn_image("edit-undo-symbolic", 18), False, False, 0)
+        lbl_restore = Gtk.Label(label=_T("还原", is_placeholder=True))
+        lbl_restore.set_margin_top(0)
+        lbl_restore.set_margin_bottom(0)
+        box_restore.pack_start(lbl_restore, False, False, 0)
+        btn_restore.add(box_restore)
+
+        btn_box.pack_start(btn_save, False, False, 0)
+        btn_box.pack_start(btn_restore, False, False, 0)
+
+        main_box.pack_start(btn_box, False, False, 0)
+        overlay.add(main_box)
+
+        # 浮动气泡通知 (Toast)
+        self.toast_revealer = Gtk.Revealer()
+        self.toast_revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_UP)
+        self.toast_revealer.set_halign(Gtk.Align.CENTER)
+        self.toast_revealer.set_valign(Gtk.Align.END)
+        self.toast_revealer.set_margin_bottom(48)
+
+        toast_box = Gtk.Box()
+        toast_box.get_style_context().add_class("toast-box")
+        self.toast_label = Gtk.Label()
+        self.toast_label.get_style_context().add_class("toast-label")
+        toast_box.pack_start(self.toast_label, True, True, 0)
+        self.toast_revealer.add(toast_box)
+        self.toast_revealer.set_reveal_child(False)
+
+        overlay.add_overlay(self.toast_revealer)
+        self.show_all()
+
+    def show_toast(self, msg):
+        self.toast_label.set_text(msg)
+        self.toast_revealer.set_reveal_child(True)
+        GLib.timeout_add(2200, lambda: self.toast_revealer.set_reveal_child(False))
+
+    def _on_restore(self, btn):
+        text = self.restore_callback()
+        if text is not None:
+            self.buffer.set_text(text)
+            self.show_toast("🔄 Default configuration restored")
+
+    def _on_save(self, btn):
+        text = self.buffer.get_text(self.buffer.get_start_iter(), self.buffer.get_end_iter(), True)
+        try:
+            self.save_callback(text, dialog=self)
+        except TypeError:
+            self.save_callback(text)
+            self.show_toast("✅ Configuration saved successfully")
+
+
+def attach_dialog_to_parent(dialog, parent):
+    """Attach dialog transiently when parent is visible so dialogs follow main window."""
+    vis_parent = None
+    if parent is not None:
+        try:
+            if isinstance(parent, Gtk.Window) and parent.get_visible():
+                vis_parent = parent
+        except Exception:
+            vis_parent = None
+    if vis_parent is not None:
+        dialog.set_transient_for(vis_parent)
+        dialog.set_destroy_with_parent(True)
+        dialog.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
+    else:
+        dialog.set_position(Gtk.WindowPosition.CENTER)
+    dialog.set_modal(True)
+    dialog.set_resizable(False)
+    try:
+        hb = Gtk.HeaderBar()
+        hb.set_show_close_button(True)
+        hb.set_title(dialog.get_title() or "")
+        hb.get_style_context().add_class("titlebar")
+        hb.show_all()
+        dialog.set_titlebar(hb)
+    except Exception:
+        pass
+    return vis_parent
+
+
+def draw_vector_badge(cr, icon_type, size=44):
+    """Draw 44x44 Morandi circular pure-vector badge using Cairo geometry matching CenterMsgBox.cs."""
+    styles = {
+        "warning": ("#FBF2E9", "#ECD8C5", "#B87B3B"),
+        "error": ("#F8EBEB", "#E5D0D0", "#A33D4F"),
+        "question": ("#EEF2F6", "#D5DFE8", "#465463"),
+        "info": ("#EBF3EE", "#D2E4D8", "#348A5D"),
+    }
+    bg_hex, border_hex, fg_hex = styles.get(icon_type or "info", styles["info"])
+    scale = size / 44.0
+    cr.save()
+    cr.scale(scale, scale)
+
+    # Outer 40x40 circle centered at (22, 22)
+    cr.arc(22.0, 22.0, 20.0, 0, 2.0 * math.pi)
+    cr.set_source_rgb(*_hex_to_rgb(bg_hex))
+    cr.fill_preserve()
+    cr.set_source_rgb(*_hex_to_rgb(border_hex))
+    cr.set_line_width(1.2)
+    cr.stroke()
+
+    cr.set_source_rgb(*_hex_to_rgb(fg_hex))
+    cx = 22.0
+    if icon_type == "warning":
+        cr.set_line_width(2.0)
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.move_to(cx, 11.5)
+        cr.line_to(cx - 10.5, 30.0)
+        cr.line_to(cx + 10.5, 30.0)
+        cr.close_path()
+        cr.stroke()
+        cr.move_to(cx, 17.5)
+        cr.line_to(cx, 23.0)
+        cr.stroke()
+        cr.arc(cx, 27.15, 1.15, 0, 2.0 * math.pi)
+        cr.fill()
+    elif icon_type == "error":
+        cr.set_line_width(2.2)
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.move_to(16.0, 16.0)
+        cr.line_to(28.0, 28.0)
+        cr.move_to(28.0, 16.0)
+        cr.line_to(16.0, 28.0)
+        cr.stroke()
+    elif icon_type == "question":
+        cr.set_line_width(2.0)
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        cr.save()
+        cr.translate(cx, 17.0)
+        cr.scale(5.5, 5.0)
+        cr.arc(0.0, 0.0, 1.0, math.pi, 2.0 * math.pi)
+        cr.restore()
+        cr.line_to(22.0, 20.5)
+        cr.line_to(22.0, 23.0)
+        cr.stroke()
+        cr.arc(cx, 27.35, 1.15, 0, 2.0 * math.pi)
+        cr.fill()
+    else:  # info / success checkmark
+        cr.set_line_width(2.2)
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        cr.move_to(15.0, 22.5)
+        cr.line_to(19.5, 27.0)
+        cr.line_to(29.0, 16.5)
+        cr.stroke()
+    cr.restore()
+
+
+def _make_bilingual_dialog_btn(zh_label, en_label, style_class, min_w=114, icon_name=None):
+    btn = Gtk.Button()
+    btn.get_style_context().add_class("msgbox-btn")
+    btn.get_style_context().add_class(style_class)
+    btn.set_size_request(min_w, 38)
+
+    hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    hbox.set_halign(Gtk.Align.CENTER)
+    hbox.set_valign(Gtk.Align.CENTER)
+
+    if icon_name:
+        img = make_boxed_btn_image(icon_name, 20)
+        hbox.pack_start(img, False, False, 0)
+
+    vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+    vbox.set_valign(Gtk.Align.CENTER)
+    lz = Gtk.Label(label=zh_label)
+    lz.get_style_context().add_class("btn-lbl-zh")
+    lz.set_xalign(0.0)
+    le = Gtk.Label(label=en_label)
+    le.get_style_context().add_class("btn-lbl-en")
+    le.set_xalign(0.0)
+    vbox.pack_start(lz, False, False, 0)
+    vbox.pack_start(le, False, False, 0)
+    hbox.pack_start(vbox, False, False, 0)
+    btn.add(hbox)
+    return btn
+
+
+class CenterMsgBox(Gtk.Dialog):
+    """Morandi centered dialog with 4-state Cairo pure-vector badge and bilingual boxed buttons."""
+
+    def __init__(self, parent, message, title="Notice", buttons="ok", icon_type="info"):
+        super().__init__(title=title, flags=0)
+        self.get_style_context().add_class("msgbox-dialog")
+        attach_dialog_to_parent(self, parent)
+        self.set_default_size(430, -1)
+        self._result = "cancel"
+
+        ca = self.get_content_area()
+        ca.set_spacing(0)
+        ca.set_border_width(0)
+
+        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        body.set_margin_start(24)
+        body.set_margin_end(24)
+        body.set_margin_top(22)
+        body.set_margin_bottom(22)
+
+        badge_da = Gtk.DrawingArea()
+        badge_da.set_size_request(44, 44)
+        badge_da.set_valign(Gtk.Align.CENTER)
+        badge_da.connect("draw", lambda _w, cr: draw_vector_badge(cr, icon_type, 44))
+        body.pack_start(badge_da, False, False, 0)
+
+        lbl = Gtk.Label(label=message or "")
+        lbl.get_style_context().add_class("msgbox-body-title")
+        lbl.set_xalign(0.0)
+        lbl.set_line_wrap(True)
+        lbl.set_max_width_chars(46)
+        lbl.set_valign(Gtk.Align.CENTER)
+        body.pack_start(lbl, True, True, 0)
+        ca.pack_start(body, True, True, 0)
+
+        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        footer.get_style_context().add_class("msgbox-footer")
+        footer.set_margin_top(8)
+        footer.set_margin_bottom(10)
+        footer.set_margin_start(16)
+        footer.set_margin_end(16)
+        spacer = Gtk.Box()
+        footer.pack_start(spacer, True, True, 0)
+
+        def _finish(val):
+            self._result = val
+            self.response(Gtk.ResponseType.OK if val in ("ok", "yes") else Gtk.ResponseType.CANCEL)
+
+        if buttons == "yesno":
+            btn_yes = _make_bilingual_dialog_btn("是", "Yes", "msgbox-btn-stop", 105, "object-select-symbolic")
+            btn_yes.connect("clicked", lambda _: _finish("yes"))
+            btn_no = _make_bilingual_dialog_btn("否", "No", "msgbox-btn-cancel", 105, "window-close-symbolic")
+            btn_no.connect("clicked", lambda _: _finish("no"))
+            footer.pack_start(btn_yes, False, False, 0)
+            footer.pack_start(btn_no, False, False, 0)
+            self._default_val = "no"
+        elif buttons == "okcancel":
+            btn_ok = _make_bilingual_dialog_btn("确定", "Confirm", "msgbox-btn-stop", 116, "object-select-symbolic")
+            btn_ok.connect("clicked", lambda _: _finish("ok"))
+            btn_cancel = _make_bilingual_dialog_btn("取消", "Cancel", "msgbox-btn-cancel", 116, "window-close-symbolic")
+            btn_cancel.connect("clicked", lambda _: _finish("cancel"))
+            footer.pack_start(btn_ok, False, False, 0)
+            footer.pack_start(btn_cancel, False, False, 0)
+            self._default_val = "cancel"
+        else:
+            btn_ok = _make_bilingual_dialog_btn("确定", "Confirm", "msgbox-btn-stop", 116, "object-select-symbolic")
+            btn_ok.connect("clicked", lambda _: _finish("ok"))
+            footer.pack_start(btn_ok, False, False, 0)
+            self._result = "ok"
+            self._default_val = "ok"
+
+        ca.pack_start(footer, False, False, 0)
+        self.connect("delete-event", lambda *_: (_finish(self._default_val), True)[1])
+        self.show_all()
+
+    @classmethod
+    def show(cls, parent, message, title="Notice", buttons="ok", icon="info"):
+        dlg = cls(parent, message, title=title, buttons=buttons, icon_type=icon)
+        dlg.run()
+        res = dlg._result
+        dlg.destroy()
+        return res
+
+    @classmethod
+    def show_info(cls, parent, message, title="成功 / Success"):
+        return cls.show(parent, message, title=title, buttons="ok", icon="info")
+
+    @classmethod
+    def show_warning(cls, parent, message, title="提示 / Notice"):
+        return cls.show(parent, message, title=title, buttons="ok", icon="warning")
+
+    @classmethod
+    def show_error(cls, parent, message, title="错误 / Error"):
+        return cls.show(parent, message, title=title, buttons="ok", icon="error")
+
+    @classmethod
+    def show_ok_cancel(cls, parent, message, title="确认 / Confirm", icon="warning"):
+        return cls.show(parent, message, title=title, buttons="okcancel", icon=icon)
+
+
+class ExitConfirmDialog(Gtk.Dialog):
+    """3-choice bilingual exit confirmation matching ExitConfirmDialog.cs."""
+
+    def __init__(self, parent):
+        super().__init__(title="退出确认 / Exit Confirmation", flags=0)
+        self.get_style_context().add_class("msgbox-dialog")
+        attach_dialog_to_parent(self, parent)
+        self.set_default_size(486, -1)
+        self._action = "cancel"
+
+        ca = self.get_content_area()
+        ca.set_spacing(0)
+        ca.set_border_width(0)
+
+        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        body.set_margin_start(24)
+        body.set_margin_end(24)
+        body.set_margin_top(22)
+        body.set_margin_bottom(20)
+
+        badge_da = Gtk.DrawingArea()
+        badge_da.set_size_request(44, 44)
+        badge_da.set_valign(Gtk.Align.CENTER)
+        badge_da.connect("draw", lambda _w, cr: draw_vector_badge(cr, "question", 44))
+        body.pack_start(badge_da, False, False, 0)
+
+        tbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        lbl_title = Gtk.Label(label="代理核心正在运行 / Proxy Core is Active")
+        lbl_title.get_style_context().add_class("msgbox-body-title")
+        lbl_title.set_xalign(0.0)
+        lbl_desc = Gtk.Label(label="退出前是否停止代理服务，还是保持其在后台继续运行？\nStop the proxy service before exiting, or keep it running?")
+        lbl_desc.get_style_context().add_class("msgbox-body-desc")
+        lbl_desc.set_xalign(0.0)
+        lbl_desc.set_line_wrap(True)
+        tbox.pack_start(lbl_title, False, False, 0)
+        tbox.pack_start(lbl_desc, False, False, 0)
+        body.pack_start(tbox, True, True, 0)
+        ca.pack_start(body, True, True, 0)
+
+        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        footer.get_style_context().add_class("msgbox-footer")
+        footer.set_homogeneous(True)
+        footer.set_margin_top(8)
+        footer.set_margin_bottom(10)
+        footer.set_margin_start(20)
+        footer.set_margin_end(20)
+
+        def _pick(act):
+            self._action = act
+            self.response(Gtk.ResponseType.OK)
+
+        btn_stop = _make_bilingual_dialog_btn("停止退出", "Stop & Exit", "msgbox-btn-stop", 138, "media-playback-stop-symbolic")
+        btn_stop.connect("clicked", lambda _: _pick("stop_and_exit"))
+        btn_keep = _make_bilingual_dialog_btn("保持运行", "Keep Running", "msgbox-btn-keep", 142, "media-playback-start-symbolic")
+        btn_keep.connect("clicked", lambda _: _pick("keep_and_exit"))
+        btn_cancel = _make_bilingual_dialog_btn("取消", "Cancel", "msgbox-btn-cancel", 122, "window-close-symbolic")
+        btn_cancel.connect("clicked", lambda _: _pick("cancel"))
+
+        footer.pack_start(btn_stop, True, True, 0)
+        footer.pack_start(btn_keep, True, True, 0)
+        footer.pack_start(btn_cancel, True, True, 0)
+        ca.pack_start(footer, False, False, 0)
+        self.connect("delete-event", lambda *_: (_pick("cancel"), True)[1])
+        self.show_all()
+
+    @classmethod
+    def show(cls, parent):
+        dlg = cls(parent)
+        dlg.run()
+        act = dlg._action
+        dlg.destroy()
+        return act
+
+
+def show_password_required_dialog(parent, feature_zh, feature_en):
+    """Show bilingual password setup guidance and optionally open Konsole to run passwd."""
+    in_gm = is_game_mode_active()
+    konsole_bin = None if in_gm else shutil.which("konsole")
+    msg = build_password_required_message(feature_zh, feature_en, can_open_konsole=bool(konsole_bin))
+    if konsole_bin:
+        choice = CenterMsgBox.show_ok_cancel(
+            parent,
+            msg,
+            title="需要设置系统密码 / Password Required",
+            icon="warning",
+        )
+        if choice == "ok":
+            try:
+                subprocess.Popen(
+                    [
+                        konsole_bin,
+                        "-e",
+                        "bash",
+                        "-c",
+                        'echo "=== 设置系统登录密码 / Set Linux User Password (passwd) ==="; '
+                        "passwd; echo ''; read -p '按回车关闭 / Press Enter to close...'",
+                    ],
+                    env=_clean_subprocess_env(),
+                    start_new_session=True,
+                )
+            except Exception as e:
+                log_app_error("show_password_required_dialog", e)
+    else:
+        CenterMsgBox.show_warning(
+            parent,
+            msg,
+            title="需要设置系统密码 / Password Required",
+        )

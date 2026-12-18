@@ -1,0 +1,366 @@
+"""Dekisugi module: core/lifecycle.py."""
+
+import argparse
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+from dekisugi_app.common.constants import (
+    BASE_DIR,
+    CONFIG_DIR,
+    GSETTINGS_IGNORE_HOSTS,
+    INTENTIONAL_STOP_STAMP,
+    LOG_DIR,
+    NO_PROXY_CSV,
+    START_SH,
+    _strip_bom,
+    cleanup_leftover_update_artifacts,
+    format_http_error,
+    log_app_error,
+)
+from dekisugi_app.common.system_linux import (
+    _flush_linux_dns_caches,
+    _is_core_process_alive,
+    _list_mihomo_pids,
+    clear_system_proxy_completely,
+    ensure_mihomo_executable,
+    run_user_systemctl,
+)
+from dekisugi_app.core.clash_api import _ctrl_api_simple, _http_request_with_fallback, _query_live_tun_state
+from dekisugi_app.core.compat import test_yaml_config_with_core
+from dekisugi_app.core.yaml_config import (
+    _is_tun_enabled_in_active_yaml,
+    get_configured_controller_port,
+    get_configured_proxy_port,
+    is_valid_http_url,
+    load_settings_global,
+    sanitize_native_clash_yaml,
+    update_yaml_tun_enable,
+    validate_native_clash_yaml,
+)
+
+def run_embedded_script(script_content, *args, detach=False, exec_replace=False):
+    script_content = script_content.replace(
+        'BASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"',
+        f'BASE_DIR="{BASE_DIR}"'
+    )
+    script_content = script_content.replace(
+        'BIN_PATH="$(cd "$(dirname "$0")/.." && pwd)/bin/mihomo"',
+        f'BIN_PATH="{BASE_DIR}/bin/mihomo"'
+    )
+    script_content = script_content.replace("__NO_PROXY_CSV__", NO_PROXY_CSV)
+    script_content = script_content.replace("__GSETTINGS_IGNORE_HOSTS__", GSETTINGS_IGNORE_HOSTS)
+    script_content = script_content.replace("__PROXY_PORT__", str(get_configured_proxy_port()))
+
+    fd, path = tempfile.mkstemp(prefix="dekisugi_", suffix=".sh")
+    with os.fdopen(fd, 'w') as f:
+        f.write(script_content)
+    os.chmod(path, 0o755)
+
+    cmd = ["bash", path] + list(args)
+    if exec_replace:
+        sys.stdout.flush()
+        sys.stderr.flush()
+        bash_bin = shutil.which("bash") or "/bin/bash"
+        try:
+            os.execv(bash_bin, ["bash", path] + list(args))
+        except Exception:
+            try:
+                if os.path.exists(path):
+                    os.remove(path)
+            except Exception:
+                pass
+            raise
+    elif detach:
+        os.makedirs(LOG_DIR, exist_ok=True)
+        log_file = open(os.path.join(LOG_DIR, "core_start.log"), "a")
+        subprocess.Popen(cmd, stdout=log_file, stderr=log_file, preexec_fn=os.setpgrp)
+    else:
+        try:
+            res = subprocess.run(cmd)
+            return res.returncode
+        finally:
+            try:
+                if os.path.exists(path):
+                    os.remove(path)
+            except Exception:
+                pass
+
+
+def download_and_wash_native_config(url, tun_enabled=None):
+    """Download, validate structure, sanitize, stage, run mihomo -t, and atomically write original.yaml."""
+    if not is_valid_http_url(url):
+        return False, "请输入有效的 http:// 或 https:// 订阅地址！\nPlease enter a valid http/https URL!"
+    settings = load_settings_global()
+    if tun_enabled is None:
+        tun_enabled = bool(settings.get("TunMode", False))
+    staging_path = os.path.join(CONFIG_DIR, "original.yaml.staging.tmp")
+    target_path = os.path.join(CONFIG_DIR, "original.yaml")
+    try:
+        raw_bytes = _http_request_with_fallback(
+            url.strip(),
+            use_proxy_first=_is_core_process_alive(),
+            proxy_port=get_configured_proxy_port(),
+            timeout=15,
+        )
+        raw_text = _strip_bom(raw_bytes.decode("utf-8", errors="replace"))
+        ok_struct, struct_err = validate_native_clash_yaml(raw_text)
+        if not ok_struct:
+            return False, struct_err
+        sanitized = sanitize_native_clash_yaml(raw_text)
+        ui_block = (settings.get("OriginalUi") or "").strip()
+        if not ui_block:
+            ui_block = (
+                "mixed-port: 7890\nredir-port: 7891\ntproxy-port: 1536\n"
+                "external-controller: 127.0.0.1:9090\n"
+                'external-ui-url: "https://github.com/Zephyruso/zashboard/releases/latest/download/dist.zip"\n'
+                'external-ui: "./Web/Zash/"\nsecret: ""\nallow-lan: true'
+            )
+        merged = ui_block + "\n" + sanitized.rstrip()
+        merged = update_yaml_tun_enable(merged, tun_enabled, settings)
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        with open(staging_path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(merged.replace("\r\n", "\n"))
+        ok_core, core_err = test_yaml_config_with_core(BASE_DIR, staging_path, timeout_sec=12)
+        if not ok_core:
+            return False, "配置未能通过 mihomo -t 内核校验：\nConfiguration failed mihomo -t validation:\n\n" + core_err
+        os.replace(staging_path, target_path)
+        return True, ""
+    except Exception as ex:
+        log_app_error("download_and_wash_native_config", ex)
+        return False, format_http_error(ex)
+    finally:
+        if os.path.exists(staging_path):
+            try:
+                os.remove(staging_path)
+            except Exception:
+                pass
+
+
+def download_and_wash_config(url, filename="config.yaml"):
+    if filename == "original.yaml":
+        ok, err = download_and_wash_native_config(url)
+        if not ok:
+            print(f"[dekisugi] 原生配置拉取/校验失败: {err}")
+        return ok
+    try:
+        raw_bytes = _http_request_with_fallback(
+            url.strip(),
+            use_proxy_first=_is_core_process_alive(),
+            proxy_port=get_configured_proxy_port(),
+            timeout=12,
+        )
+        content = _strip_bom(raw_bytes.decode("utf-8", errors="replace"))
+        target_path = os.path.join(CONFIG_DIR, filename)
+        with open(target_path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(content.replace("\r\n", "\n"))
+        return True
+    except Exception as e:
+        log_app_error("download_and_wash_config", e)
+        print(f"[dekisugi] 拉取或清洗配置失败: {format_http_error(e)}")
+        return False
+
+
+def _mark_intentional_stop():
+    """Record a cross-process timestamp when any Dekisugi component intentionally stops/restarts core."""
+    try:
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        tmp = INTENTIONAL_STOP_STAMP + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(f"{time.time():.6f}\n")
+        os.replace(tmp, INTENTIONAL_STOP_STAMP)
+    except Exception:
+        pass
+
+
+def _clear_intentional_stop():
+    try:
+        if os.path.exists(INTENTIONAL_STOP_STAMP):
+            os.remove(INTENTIONAL_STOP_STAMP)
+    except Exception:
+        pass
+
+
+def _was_intentional_stop_recent(window_sec=15.0):
+    try:
+        if not os.path.exists(INTENTIONAL_STOP_STAMP):
+            return False
+        with open(INTENTIONAL_STOP_STAMP, "r", encoding="utf-8") as f:
+            raw = f.read().strip()
+        if not raw:
+            return False
+        ts = float(raw)
+        return 0.0 <= (time.time() - ts) <= float(window_sec)
+    except Exception:
+        return False
+
+
+def _classify_core_stop(systemd_show_stdout, intentional_recent=False):
+    """Classify systemd/core exit state as intentional, transitioning, clean_stop, sigill_crash, or crash."""
+    if intentional_recent:
+        return "intentional", ""
+    raw = (systemd_show_stdout or "").strip()
+    kv = {}
+    for line in raw.splitlines():
+        if "=" in line:
+            k, v = line.split("=", 1)
+            kv[k.strip()] = v.strip()
+    result_val = kv.get("Result", "")
+    status_val = kv.get("ExecMainStatus", "")
+    active_val = kv.get("ActiveState", "").lower()
+    parts = []
+    if result_val:
+        parts.append(f"Result={result_val}")
+    if status_val:
+        parts.append(f"ExecMainStatus={status_val}")
+    exit_info = ", ".join(parts) if parts else raw.replace("\n", ", ")
+    if active_val == "deactivating":
+        return "transitioning", exit_info
+    if result_val.lower() == "success" and status_val == "0":
+        return "clean_stop", exit_info
+    if status_val in ("4", "132") or "SIGILL" in raw.upper():
+        return "sigill_crash", exit_info
+    return "crash", exit_info
+
+
+def graceful_stop_core(skip_delayed_dns_flush=False, stop_systemd_service=True):
+    """Graceful shutdown: PATCH tun=false + DELETE /connections -> wait TUN release -> stop/SIGTERM/SIGKILL -> clear proxy -> 2-stage DNS flush."""
+    _mark_intentional_stop()
+    had_running = _is_core_process_alive()
+    was_tun = False
+    try:
+        if had_running:
+            cport = get_configured_controller_port()
+            live_tun = _query_live_tun_state(cport, timeout=0.3)
+            was_tun = live_tun if live_tun is not None else _is_tun_enabled_in_active_yaml()
+            if live_tun is True:
+                patched = _ctrl_api_simple("PATCH", "/configs", cport, {"tun": {"enable": False}}, timeout=0.6)
+                _ctrl_api_simple("DELETE", "/connections", cport, timeout=0.4)
+                if patched:
+                    for _ in range(10):
+                        if _query_live_tun_state(cport, timeout=0.15) is not True:
+                            break
+                        time.sleep(0.04)
+                    time.sleep(0.2)
+            else:
+                _ctrl_api_simple("DELETE", "/connections", cport, timeout=0.4)
+
+        if stop_systemd_service:
+            try:
+                run_user_systemctl(["stop", "dekisugi-core"], timeout=8)
+            except Exception as e:
+                log_app_error("graceful_stop_core.systemd", e)
+
+        # Terminate any remaining mihomo processes cleanly (SIGTERM -> wait 800ms -> SIGKILL)
+        pids = _list_mihomo_pids()
+        for pid in pids:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except Exception:
+                pass
+        if pids:
+            deadline = time.monotonic() + 0.8
+            while time.monotonic() < deadline and _list_mihomo_pids():
+                time.sleep(0.05)
+            for pid in _list_mihomo_pids():
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except Exception:
+                    pass
+
+        clear_system_proxy_completely()
+        _flush_linux_dns_caches()
+
+        if had_running and not skip_delayed_dns_flush:
+            if was_tun:
+                time.sleep(0.25)
+                _flush_linux_dns_caches()
+            def _delayed_flush():
+                time.sleep(0.8 if was_tun else 0.4)
+                if not _is_core_process_alive():
+                    _flush_linux_dns_caches()
+            threading.Thread(target=_delayed_flush, daemon=True).start()
+    except Exception as e:
+        log_app_error("graceful_stop_core", e)
+
+
+def stop_daemon_global():
+    print("[dekisugi] 准备优雅停止核心引擎...")
+    # Called by `dekisugi.py --stop` (also systemd ExecStop): avoid recursive systemctl stop
+    graceful_stop_core(skip_delayed_dns_flush=False, stop_systemd_service=False)
+    print("[dekisugi] 引擎已完全停止，系统网络已彻底还原直连！")
+
+
+def start_daemon_global(foreground=False):
+    print("[dekisugi] 准备拉起核心引擎...")
+    ensure_mihomo_executable(BASE_DIR)
+    settings = load_settings_global()
+    mode = settings.get("RunMode", "enhanced")
+    config_file = "original.yaml" if mode == "native" else "config.yaml"
+
+    bin_path = os.path.join(BASE_DIR, "bin", "mihomo")
+    config_path = os.path.join(CONFIG_DIR, config_file)
+    if os.path.exists(bin_path) and os.path.exists(config_path):
+        print(f"[dekisugi] 正在校验配置文件: {config_file}...")
+        ok_cfg, error_msg = test_yaml_config_with_core(BASE_DIR, config_path, timeout_sec=12)
+        if not ok_cfg:
+            print(f"[dekisugi] 配置文件校验失败: {error_msg}", file=sys.stderr)
+            log_app_error("start_daemon_global", error_msg)
+            raise RuntimeError(error_msg)
+
+    _clear_intentional_stop()
+    if foreground:
+        print(f"[dekisugi] 引擎正在交接给 Mihomo 内核前台运行 (模式: {mode}, 配置: {config_file})！", flush=True)
+        run_embedded_script(START_SH, config_file, detach=False, exec_replace=True)
+        return 0
+    rc = run_embedded_script(START_SH, config_file, detach=True)
+    print(f"[dekisugi] 引擎启动命令已下发 (模式: {mode}, 配置: {config_file}, 前台: {foreground})！")
+    return rc
+
+
+def _run_headless_cli(argv):
+    """Execute non-GUI subcommands (--start-foreground, --start, --stop, --update, --pull-native) without importing GTK3/Cairo."""
+    cleanup_leftover_update_artifacts()
+    parser = argparse.ArgumentParser(description="dekisugi")
+    parser.add_argument("--start", action="store_true")
+    parser.add_argument("--start-foreground", action="store_true")
+    parser.add_argument("--stop", action="store_true")
+    parser.add_argument("--update", action="store_true")
+    parser.add_argument("--pull-native", action="store_true")
+    args, _ = parser.parse_known_args(argv)
+
+    if args.update:
+        settings = load_settings_global()
+        url = settings.get("urls", [""])[0]
+        sys.exit(0 if (url and download_and_wash_config(url, "config.yaml")) else 1)
+    elif args.pull_native:
+        settings = load_settings_global()
+        url = settings.get("NativeUrl", "")
+        sys.exit(0 if (url and download_and_wash_config(url, "original.yaml")) else 1)
+    elif args.stop:
+        stop_daemon_global()
+        sys.exit(0)
+    elif args.start:
+        start_daemon_global()
+        sys.exit(0)
+    elif args.start_foreground:
+        def _handle_fg_signal(signum, _frame):
+            graceful_stop_core(skip_delayed_dns_flush=True, stop_systemd_service=False)
+            sys.exit(0)
+        for _sig_name in ("SIGTERM", "SIGINT", "SIGHUP"):
+            _sig = getattr(signal, _sig_name, None)
+            if _sig is not None:
+                try:
+                    signal.signal(_sig, _handle_fg_signal)
+                except Exception:
+                    pass
+        rc = start_daemon_global(foreground=True)
+        sys.exit(rc if isinstance(rc, int) else 0)
+
+
+_HEADLESS_CLI_FLAGS = {"--start", "--start-foreground", "--stop", "--update", "--pull-native"}

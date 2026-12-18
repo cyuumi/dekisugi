@@ -6,6 +6,7 @@ Check source hygiene and assemble dual-variant Linux release archives for Dekisu
 """
 
 import argparse
+import ast
 import gzip
 import hashlib
 import json
@@ -101,6 +102,41 @@ def verify_repo_hygiene(root: str) -> None:
     compile(open(py_path, "r", encoding="utf-8").read(), py_path, "exec")
     qr_path = os.path.join(root, "qrcodegen.py")
     compile(open(qr_path, "r", encoding="utf-8").read(), qr_path, "exec")
+
+    pkg_dir = os.path.join(root, "dekisugi_app")
+    if not os.path.isdir(pkg_dir):
+        raise RuntimeError(f"Missing modular package directory: {pkg_dir}")
+    std_mods = set(getattr(sys, "stdlib_module_names", set()))
+    allowed_ext = {"gi", "cairo", "qrcodegen", "dekisugi_app"}
+    py_to_check = [py_path, qr_path]
+    for cur_root, dirs, files in os.walk(pkg_dir):
+        dirs[:] = [d for d in dirs if d != "__pycache__"]
+        for fn in sorted(files):
+            if fn.endswith(".py"):
+                fpath = os.path.join(cur_root, fn)
+                rel = os.path.relpath(fpath, root).replace("\\", "/")
+                content = open(fpath, "r", encoding="utf-8", errors="strict").read()
+                for label, rx in LEAK_PATTERNS:
+                    m = rx.search(content)
+                    if m:
+                        raise RuntimeError(f"Sensitive/leak pattern ({label}) matched in {rel}: {m.group(0)}")
+                compile(content, fpath, "exec")
+                py_to_check.append(fpath)
+
+    for fpath in py_to_check:
+        tree = ast.parse(open(fpath, "r", encoding="utf-8").read())
+        for node in ast.walk(tree):
+            mod = None
+            if isinstance(node, ast.Import):
+                for a in node.names:
+                    mod = a.name.split(".")[0]
+                    if mod not in std_mods and mod not in allowed_ext:
+                        raise RuntimeError(f"Forbidden external import '{mod}' in {os.path.relpath(fpath, root)}")
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                mod = node.module.split(".")[0]
+                if mod not in std_mods and mod not in allowed_ext:
+                    raise RuntimeError(f"Forbidden external import '{mod}' in {os.path.relpath(fpath, root)}")
+
     subprocess.run(["bash", "-n", os.path.join(root, "Start_Dekisugi.sh")], check=True)
 
     rules_dir = os.path.join(root, "config", "rules")
@@ -186,6 +222,11 @@ def _create_deterministic_targz(stage_root: str, folder_name: str, out_tar_path:
 def _copy_base_tree(root: str, dst: str) -> None:
     for fname in ("dekisugi.py", "qrcodegen.py", "dekisugi.png", "Start_Dekisugi.sh", "Dekisugi.desktop", "README.md", "CHANGELOG.md", "LICENSE", "THIRD_PARTY_NOTICES.md"):
         shutil.copy2(os.path.join(root, fname), os.path.join(dst, fname))
+    shutil.copytree(
+        os.path.join(root, "dekisugi_app"),
+        os.path.join(dst, "dekisugi_app"),
+        ignore=shutil.ignore_patterns("__pycache__", "*.py[cod]"),
+    )
     shutil.copytree(os.path.join(root, "licenses"), os.path.join(dst, "licenses"))
     cfg_dst = os.path.join(dst, "config")
     os.makedirs(cfg_dst, exist_ok=True)

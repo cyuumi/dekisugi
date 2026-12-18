@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### ✨ Highlights / 核心亮点
 
-- **桌面 & 掌机双界面全功能 GTK3 + Cairo 客户端**：
+- **模块化零依赖架构 & 双界面全功能 GTK3 + Cairo 客户端**：
+  - 将原先单文件按职责拆分为对称清晰的 [`dekisugi_app/`](dekisugi_app/) 包（`common/`、`core/`、`steam/`、`ui/`），完全基于 Linux 系统自带 Python3 + GTK3，**零外部 pip 依赖**（纯标准库 `/proc` 进程检测 + `AppIndicator3`/`AyatanaAppIndicator3` 自动回退）；无头后台模式按需加载，不引入 GTK 内存开销。
   - 采用暖米/陶土灰莫兰迪扁平矢量设计，同时提供 **桌面控制面板 / 系统托盘** 与 **GameMode 全屏沉浸式手柄界面**（支持方向键 + A/B 快捷键导航、外接屏 DRM 热插拔自适应缩放与悬浮节点冒泡提示 `NodeBubbleToolTip`）。
   - 集成开源 **zashboard** 本地 Web 仪表盘，轻量原生选节点与深度流量/规则分析无缝切换。
 - **Zero-Overhead `systemd --user` 守护进程与热重载生命周期**：
