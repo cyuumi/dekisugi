@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Dekisugi (Start)
+Comment=Launch Dekisugi Proxy Manager from this folder
+Exec=bash -c 'DIR="$(dirname "$(readlink -f "$1")")"; exec "$DIR/Start_Dekisugi.sh"' _ %k
+Icon=./dekisugi.png
+Terminal=false
+Categories=Network;

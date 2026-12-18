@@ -1,0 +1,50 @@
+# ---- Build & Release Artifacts ----
+/build/
+/dist/
+*.tar.gz
+*.tgz
+*.zip
+*.sha256
+
+# ---- Upstream Runtime Binaries, Geo Data & WebUI (fetched during CI/release packaging) ----
+/bin/
+/config/Web/
+/config/geoip.metadb
+/config/GeoSite.dat
+/config/geosite.dat
+/config/dekisugi_icon_256.png
+
+# ---- Python Cache ----
+__pycache__/
+*.py[cod]
+*$py.class
+
+# ---- Local-only Scratch / Backups / Private Tools ----
+/.tools/
+/_archive/
+/_local/
+/profiles/
+/scripts/
+/scratch/
+*.bak
+*.bak_*
+*.log
+
+# ---- Runtime State & Personal Data: never commit ----
+/config/config.yaml
+/config/original.yaml
+/config/original*.yaml
+/config/settings.json
+/config/cache.db
+/config/*.db
+/config/log/
+/config/proxies/
+/config/cache/
+/config/*.bak*
+/debug/
+
+# ---- Secrets & IDEs ----
+.env
+*.token
+.idea/
+.vscode/

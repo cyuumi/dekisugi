@@ -1,0 +1,112 @@
+name: Source Hygiene & Cloud Release Packager
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release tag to package (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+      mihomo_tag:
+        description: 'Optional stable Mihomo tag (leave empty for latest stable vX.Y.Z)'
+        required: false
+        default: ''
+      zashboard_tag:
+        description: 'Optional Zashboard release tag (leave empty for latest release)'
+        required: false
+        default: ''
+      publish_release:
+        description: 'Publish release publicly after upload? (false keeps Draft for review)'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  package-and-release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TARGET_VERSION: ${{ inputs.version }}
+      INPUT_MIHOMO_TAG: ${{ inputs.mihomo_tag }}
+      INPUT_ZASHBOARD_TAG: ${{ inputs.zashboard_tag }}
+      PUBLISH_RELEASE: ${{ inputs.publish_release }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify repository hygiene and leak-free configs
+        run: python3 .github/scripts/package_release.py --check-only
+
+      - name: Fetch verified Mihomo, Zashboard & Geo data and package dual archives
+        run: |
+          python3 .github/scripts/package_release.py \
+            --version "${TARGET_VERSION}" \
+            --mihomo-tag "${INPUT_MIHOMO_TAG}" \
+            --zashboard-tag "${INPUT_ZASHBOARD_TAG}" \
+            --out-dir dist \
+            --manifest-out "${RUNNER_TEMP}/pkg_manifest.json"
+
+      - name: Create or update GitHub Release
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess
+
+          ver = os.environ["TARGET_VERSION"].strip()
+          if not ver.startswith(("v", "V")):
+              ver = "v" + ver
+          mf = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "pkg_manifest.json"), "r", encoding="utf-8"))
+
+          changelog_notes = ""
+          if os.path.exists("CHANGELOG.md"):
+              cl = open("CHANGELOG.md", "r", encoding="utf-8").read()
+              bare = re.escape(ver.lstrip("vV"))
+              m = re.search(rf"(?ms)^## \[{bare}\][^\r\n]*\r?\n(.*?)(?=^## \[|\Z)", cl)
+              if m:
+                  changelog_notes = m.group(1).strip()
+
+          provenance = "\n".join([
+              "---",
+              "",
+              "### Open-Source Build Provenance & Checksums",
+              "",
+              "> Both Linux release archives below bundle ``dekisugi.py`` cleanly from this repository alongside unmodified upstream ``MetaCubeX/mihomo``, ``Zephyruso/zashboard``, and ``MetaCubeX/meta-rules-dat`` verified against SHA-256 digests and ``bin/mihomo -t config/default.yaml``.",
+              "",
+              "| Artifact / Upstream Component | Version / Architecture | SHA-256 |",
+              "| --- | --- | --- |",
+              f"| ``dekisugi-linux-amd64-{ver}.tar.gz`` | Standard (x86_64 AVX2 CPUs, Mihomo ``{mf['MihomoTag']}`` v3) | ``{mf['StandardTarSha256']}`` |",
+              f"| ``dekisugi-linux-amd64-{ver}-compatible.tar.gz`` | Compatible (x86_64 non-AVX2 CPUs, Mihomo ``{mf['MihomoTag']}`` v1) | ``{mf['CompatTarSha256']}`` |",
+              f"| Upstream [Mihomo](https://github.com/MetaCubeX/mihomo/releases/tag/{mf['MihomoTag']}) | ``{mf['MihomoTag']}`` | Standard ``.gz``: ``{mf['MihomoStdGzSha256']}``<br>Compatible ``.gz``: ``{mf['MihomoCmpGzSha256']}`` |",
+              f"| Upstream [Zashboard](https://github.com/Zephyruso/zashboard/releases/tag/{mf['ZashboardTag']}) | ``{mf['ZashboardTag']}`` | ``dist.zip``: ``{mf['ZashboardZipSha256']}`` |",
+              f"| Upstream [meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat/releases/tag/{mf['GeoDataTag']}) | ``{mf['GeoDataTag']}`` | ``geoip.metadb``: ``{mf['GeoIpSha256']}``<br>``GeoSite.dat``: ``{mf['GeoSiteSha256']}`` |",
+          ])
+          notes_path = os.path.join(os.environ["RUNNER_TEMP"], "release_notes.md")
+          with open(notes_path, "w", encoding="utf-8") as f:
+              f.write(f"{changelog_notes}\n\n{provenance}\n" if changelog_notes else f"{provenance}\n")
+
+          assets = [
+              mf["StandardTar"],
+              mf["StandardTar"] + ".sha256",
+              mf["CompatTar"],
+              mf["CompatTar"] + ".sha256",
+          ]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          sha = os.environ["GITHUB_SHA"]
+          publish = os.environ.get("PUBLISH_RELEASE") == "true"
+
+          check = subprocess.run(["gh", "release", "view", ver, "--repo", repo, "--json", "tagName"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+          if check.returncode != 0:
+              cmd = ["gh", "release", "create", ver, *assets, "--repo", repo, "--target", sha, "--title", f"dekisugi {ver}", "--notes-file", notes_path]
+              if not publish:
+                  cmd.append("--draft")
+              subprocess.run(cmd, check=True)
+          else:
+              subprocess.run(["gh", "release", "upload", ver, *assets, "--repo", repo, "--clobber"], check=True)
+              cmd = ["gh", "release", "edit", ver, "--repo", repo, "--title", f"dekisugi {ver}", "--notes-file", notes_path]
+              if publish:
+                  cmd.append("--draft=false")
+              subprocess.run(cmd, check=True)
+          PY
