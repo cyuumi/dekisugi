@@ -42,6 +42,7 @@ from dekisugi_app.core.yaml_config import (
     extract_external_controller_from_yaml,
     extract_secret_from_yaml,
     extract_subscription_urls,
+    is_tun_enabled_in_yaml,
     sanitize_native_clash_yaml,
     save_subscription_urls_to_yaml,
     set_provider_additional_prefix,

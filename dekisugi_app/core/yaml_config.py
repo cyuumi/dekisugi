@@ -170,6 +170,33 @@ def apply_subscription_slots_state(content, url1, url2, url3):
     return content
 
 
+def is_tun_enabled_in_yaml(content, default=False):
+    """Return bool if tun.enable is explicitly set in block or inline flow YAML; otherwise return default."""
+    if not content:
+        return default
+    m_inline = re.search(r'(?m)^tun:[ \t]*\{([^\r\n]*)\}[ \t]*(?:#[^\r\n]*)?(?=\r?$)', content)
+    if m_inline:
+        em = re.search(r'(?i)\benable\s*:\s*(true|false)\b', m_inline.group(1))
+        if em:
+            return em.group(1).lower() == "true"
+        return default
+    in_tun = False
+    for raw_line in content.splitlines():
+        if not in_tun:
+            if re.match(r'^tun:[ \t]*(?:#.*)?$', raw_line):
+                in_tun = True
+            continue
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if not raw_line[0].isspace():
+            break
+        em = re.match(r'^[ \t]+enable[ \t]*:[ \t]*(true|false)\b', raw_line, re.IGNORECASE)
+        if em:
+            return em.group(1).lower() == "true"
+    return default
+
+
 def update_yaml_tun_enable(content, enable, settings=None):
     """Update tun.enable boolean in YAML content (block or inline flow), inserting modern default tun block if absent."""
     enable_str = "true" if enable else "false"
@@ -221,8 +248,7 @@ def save_subscription_urls_to_yaml(config_dir, urls):
         if slot_name not in content and legacy_name in content:
             default_yaml = os.path.join(config_dir, "default.yaml")
             if os.path.exists(default_yaml):
-                tun_m = re.search(r'(?m)^tun:\s*\r?\n((?:[ \t]+.*\r?\n?)*)', content)
-                saved_tun = bool(tun_m and re.search(r'(?im)^[ \t]*enable:\s*true\b', tun_m.group(1)))
+                saved_tun = is_tun_enabled_in_yaml(content)
                 with open(default_yaml, "r", encoding="utf-8") as df:
                     content = df.read()
                 content = update_yaml_tun_enable(content, saved_tun)
@@ -515,11 +541,7 @@ def _is_tun_enabled_in_active_yaml(base_dir=BASE_DIR):
         if os.path.exists(p):
             with open(p, "r", encoding="utf-8") as f:
                 raw = f.read()
-            m = re.search(r'(?m)^tun:\s*\r?\n((?:[ \t]+.*\r?\n?)*)', raw)
-            if m:
-                em = re.search(r'(?im)^[ \t]*enable:\s*(true|false)\b', m.group(1))
-                if em:
-                    return em.group(1).lower() == "true"
+            return is_tun_enabled_in_yaml(raw, default=False)
     except Exception:
         pass
     return False

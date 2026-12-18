@@ -530,24 +530,47 @@ def log_app_error(context_tag, err):
         pass
 
 
+def _remove_old_artifact_path(path):
+    """Remove a single leftover *.old file, symlink, or directory."""
+    try:
+        if os.path.islink(path) or os.path.isfile(path):
+            os.remove(path)
+        elif os.path.isdir(path):
+            shutil.rmtree(path, ignore_errors=True)
+    except Exception:
+        pass
+
+
 def cleanup_leftover_update_artifacts(base_dir=BASE_DIR):
     """Remove leftover temp_update/ directories and *.old backup files on cold startup."""
     try:
         temp_upd = os.path.join(base_dir, "temp_update")
         if os.path.isdir(temp_upd):
             shutil.rmtree(temp_upd, ignore_errors=True)
-        for scan_dir in (base_dir, os.path.join(base_dir, "bin"), CONFIG_DIR):
+        for scan_dir in (base_dir, os.path.join(base_dir, "bin")):
             if os.path.isdir(scan_dir):
                 for entry in os.listdir(scan_dir):
                     if entry.endswith(".old"):
-                        try:
-                            p = os.path.join(scan_dir, entry)
-                            if os.path.isfile(p) or os.path.islink(p):
-                                os.remove(p)
-                            elif os.path.isdir(p):
-                                shutil.rmtree(p, ignore_errors=True)
-                        except Exception:
-                            pass
+                        _remove_old_artifact_path(os.path.join(scan_dir, entry))
+
+        walk_specs = [
+            (os.path.join(base_dir, "dekisugi_app"), {"__pycache__"}),
+            (os.path.join(base_dir, "config"), {"proxies", "log"}),
+        ]
+        for root_dir, pruned_dirs in walk_specs:
+            if not os.path.isdir(root_dir):
+                continue
+            for cur_root, dirs, files in os.walk(root_dir):
+                for dname in list(dirs):
+                    dpath = os.path.join(cur_root, dname)
+                    if dname.endswith(".old"):
+                        _remove_old_artifact_path(dpath)
+                        dirs.remove(dname)
+                    elif dname in pruned_dirs:
+                        dirs.remove(dname)
+                for fname in files:
+                    if fname.endswith(".old"):
+                        _remove_old_artifact_path(os.path.join(cur_root, fname))
     except Exception as e:
         log_app_error("cleanup_leftover_update_artifacts", e)
 

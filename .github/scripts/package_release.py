@@ -7,6 +7,7 @@ Check source hygiene and assemble dual-variant Linux release archives for Dekisu
 
 import argparse
 import ast
+import builtins
 import gzip
 import hashlib
 import json
@@ -56,6 +57,224 @@ def _sha256_file(path: str) -> str:
                 break
             h.update(chunk)
     return h.hexdigest()
+
+
+def _find_undefined_names(tree: ast.AST) -> list[tuple[int, str]]:
+    """Verify loaded names follow Python LEGB rules (class scope is hidden from nested funcs/lambdas/comps)."""
+    builtin_names = set(dir(builtins)) | {
+        "__file__", "__name__", "__package__", "__spec__", "__builtins__", "__doc__", "__loader__"
+    }
+
+    class _DefCollector(ast.NodeVisitor):
+        def __init__(self) -> None:
+            self.defs: set[str] = set()
+
+        def _add(self, target: ast.AST) -> None:
+            if isinstance(target, ast.Name):
+                self.defs.add(target.id)
+            elif isinstance(target, (ast.Tuple, ast.List)):
+                for elt in target.elts:
+                    self._add(elt)
+            elif isinstance(target, ast.Starred):
+                self._add(target.value)
+
+        def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+            self.defs.add(node.name)
+
+        def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+            self.defs.add(node.name)
+
+        def visit_ClassDef(self, node: ast.ClassDef) -> None:
+            self.defs.add(node.name)
+
+        def visit_Import(self, node: ast.Import) -> None:
+            for alias in node.names:
+                self.defs.add(alias.asname or alias.name.split(".")[0])
+
+        def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+            for alias in node.names:
+                if alias.name != "*":
+                    self.defs.add(alias.asname or alias.name)
+
+        def visit_Assign(self, node: ast.Assign) -> None:
+            for target in node.targets:
+                self._add(target)
+            self.visit(node.value)
+
+        def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+            self._add(node.target)
+            if node.value:
+                self.visit(node.value)
+
+        def visit_AugAssign(self, node: ast.AugAssign) -> None:
+            self._add(node.target)
+            self.visit(node.value)
+
+        def visit_NamedExpr(self, node: ast.NamedExpr) -> None:
+            self.defs.add(node.target.id)
+            self.visit(node.value)
+
+        def visit_For(self, node: ast.For) -> None:
+            self._add(node.target)
+            for stmt in node.body + node.orelse:
+                self.visit(stmt)
+
+        def visit_AsyncFor(self, node: ast.AsyncFor) -> None:
+            self._add(node.target)
+            for stmt in node.body + node.orelse:
+                self.visit(stmt)
+
+        def visit_With(self, node: ast.With) -> None:
+            for item in node.items:
+                if item.optional_vars:
+                    self._add(item.optional_vars)
+            for stmt in node.body:
+                self.visit(stmt)
+
+        def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
+            if node.name:
+                self.defs.add(node.name)
+            for stmt in node.body:
+                self.visit(stmt)
+
+        def visit_Global(self, node: ast.Global) -> None:
+            self.defs.update(node.names)
+
+        def visit_Nonlocal(self, node: ast.Nonlocal) -> None:
+            self.defs.update(node.names)
+
+        def visit_Lambda(self, node: ast.Lambda) -> None:
+            pass
+
+        def visit_ListComp(self, node: ast.ListComp) -> None:
+            pass
+
+        def visit_SetComp(self, node: ast.SetComp) -> None:
+            pass
+
+        def visit_DictComp(self, node: ast.DictComp) -> None:
+            pass
+
+        def visit_GeneratorExp(self, node: ast.GeneratorExp) -> None:
+            pass
+
+    def _collect_local_defs(stmts: list[ast.stmt]) -> set[str]:
+        collector = _DefCollector()
+        for stmt in stmts:
+            collector.visit(stmt)
+        return collector.defs
+
+    class _LEGBVisitor(ast.NodeVisitor):
+        def __init__(self) -> None:
+            self.scopes: list[tuple[str, set[str]]] = [("builtin", builtin_names)]
+            self.undefined: list[tuple[int, str]] = []
+
+        def _collect_targets(self, node: ast.AST, target_set: set[str]) -> None:
+            if isinstance(node, ast.Name):
+                target_set.add(node.id)
+            elif isinstance(node, (ast.Tuple, ast.List)):
+                for elt in node.elts:
+                    self._collect_targets(elt, target_set)
+            elif isinstance(node, ast.Starred):
+                self._collect_targets(node.value, target_set)
+
+        def _is_defined(self, name: str) -> bool:
+            for idx in range(len(self.scopes) - 1, -1, -1):
+                kind, names = self.scopes[idx]
+                if idx < len(self.scopes) - 1 and kind == "class":
+                    continue
+                if name in names:
+                    return True
+            return False
+
+        def visit_Module(self, node: ast.Module) -> None:
+            self.scopes.append(("module", _collect_local_defs(node.body)))
+            for stmt in node.body:
+                self.visit(stmt)
+            self.scopes.pop()
+
+        def visit_ClassDef(self, node: ast.ClassDef) -> None:
+            for base in node.bases:
+                self.visit(base)
+            for kw in node.keywords:
+                self.visit(kw.value)
+            for dec in node.decorator_list:
+                self.visit(dec)
+            self.scopes.append(("class", _collect_local_defs(node.body)))
+            for stmt in node.body:
+                self.visit(stmt)
+            self.scopes.pop()
+
+        def _visit_func(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+            for dec in node.decorator_list:
+                self.visit(dec)
+            for d in node.args.defaults + [x for x in node.args.kw_defaults if x]:
+                self.visit(d)
+            if node.returns:
+                self.visit(node.returns)
+            arg_names: set[str] = set()
+            for a in node.args.posonlyargs + node.args.args + node.args.kwonlyargs:
+                arg_names.add(a.arg)
+                if a.annotation:
+                    self.visit(a.annotation)
+            if node.args.vararg:
+                arg_names.add(node.args.vararg.arg)
+            if node.args.kwarg:
+                arg_names.add(node.args.kwarg.arg)
+            self.scopes.append(("func", arg_names | _collect_local_defs(node.body)))
+            for stmt in node.body:
+                self.visit(stmt)
+            self.scopes.pop()
+
+        visit_FunctionDef = _visit_func
+        visit_AsyncFunctionDef = _visit_func
+
+        def visit_Lambda(self, node: ast.Lambda) -> None:
+            for d in node.args.defaults + [x for x in node.args.kw_defaults if x]:
+                self.visit(d)
+            arg_names = {a.arg for a in node.args.posonlyargs + node.args.args + node.args.kwonlyargs}
+            if node.args.vararg:
+                arg_names.add(node.args.vararg.arg)
+            if node.args.kwarg:
+                arg_names.add(node.args.kwarg.arg)
+            self.scopes.append(("func", arg_names))
+            self.visit(node.body)
+            self.scopes.pop()
+
+        def _visit_comp(self, node: ast.AST, elt_nodes: list[ast.AST]) -> None:
+            generators = getattr(node, "generators")
+            self.visit(generators[0].iter)
+            comp_defs: set[str] = set()
+            self.scopes.append(("comp", comp_defs))
+            for idx, gen in enumerate(generators):
+                if idx > 0:
+                    self.visit(gen.iter)
+                self._collect_targets(gen.target, comp_defs)
+                for cond in gen.ifs:
+                    self.visit(cond)
+            for elt in elt_nodes:
+                self.visit(elt)
+            self.scopes.pop()
+
+        def visit_ListComp(self, node: ast.ListComp) -> None:
+            self._visit_comp(node, [node.elt])
+
+        def visit_SetComp(self, node: ast.SetComp) -> None:
+            self._visit_comp(node, [node.elt])
+
+        def visit_GeneratorExp(self, node: ast.GeneratorExp) -> None:
+            self._visit_comp(node, [node.elt])
+
+        def visit_DictComp(self, node: ast.DictComp) -> None:
+            self._visit_comp(node, [node.key, node.value])
+
+        def visit_Name(self, node: ast.Name) -> None:
+            if isinstance(node.ctx, ast.Load) and not self._is_defined(node.id):
+                self.undefined.append((node.lineno, node.id))
+
+    visitor = _LEGBVisitor()
+    visitor.visit(tree)
+    return visitor.undefined
 
 
 def verify_repo_hygiene(root: str) -> None:
@@ -125,17 +344,22 @@ def verify_repo_hygiene(root: str) -> None:
 
     for fpath in py_to_check:
         tree = ast.parse(open(fpath, "r", encoding="utf-8").read())
+        rel = os.path.relpath(fpath, root)
+        undef = _find_undefined_names(tree)
+        if undef:
+            first_ln, first_sym = undef[0]
+            raise RuntimeError(f"Undefined symbol '{first_sym}' in {rel}:{first_ln}")
         for node in ast.walk(tree):
             mod = None
             if isinstance(node, ast.Import):
                 for a in node.names:
                     mod = a.name.split(".")[0]
                     if mod not in std_mods and mod not in allowed_ext:
-                        raise RuntimeError(f"Forbidden external import '{mod}' in {os.path.relpath(fpath, root)}")
+                        raise RuntimeError(f"Forbidden external import '{mod}' in {rel}")
             elif isinstance(node, ast.ImportFrom) and node.module:
                 mod = node.module.split(".")[0]
                 if mod not in std_mods and mod not in allowed_ext:
-                    raise RuntimeError(f"Forbidden external import '{mod}' in {os.path.relpath(fpath, root)}")
+                    raise RuntimeError(f"Forbidden external import '{mod}' in {rel}")
 
     subprocess.run(["bash", "-n", os.path.join(root, "Start_Dekisugi.sh")], check=True)
 

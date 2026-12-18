@@ -339,6 +339,19 @@ def _is_gamemode_env(env_dict):
     )
 
 
+def _is_proc_alive_and_not_zombie(pid):
+    """Return True if /proc/<pid>/status exists and the process is not in Zombie ('Z') state."""
+    try:
+        with open(f"/proc/{pid}/status", "r", encoding="utf-8", errors="ignore") as sf:
+            for line in sf:
+                if line.startswith("State:"):
+                    state_val = line.split(":", 1)[1].strip()
+                    return not state_val.startswith("Z")
+        return True
+    except (FileNotFoundError, ProcessLookupError, OSError):
+        return False
+
+
 def kill_old_gui():
     """Terminate older GUI instances of the same session mode using stdlib /proc inspection (no psutil)."""
     current_pid = os.getpid()
@@ -384,9 +397,9 @@ def kill_old_gui():
             print(f"Killing old GUI instance PID {pid} (Game Mode: {is_p_game_mode})")
             os.kill(pid, signal.SIGTERM)
             deadline = time.monotonic() + 2.0
-            while time.monotonic() < deadline and os.path.exists(f"/proc/{pid}"):
+            while time.monotonic() < deadline and _is_proc_alive_and_not_zombie(pid):
                 time.sleep(0.05)
-            if os.path.exists(f"/proc/{pid}"):
+            if _is_proc_alive_and_not_zombie(pid):
                 os.kill(pid, signal.SIGKILL)
         except (ProcessLookupError, FileNotFoundError, PermissionError, OSError):
             pass

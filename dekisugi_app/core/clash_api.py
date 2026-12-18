@@ -153,7 +153,7 @@ def extract_provider_node_names(proxies_list):
 
 def _glib_idle_add(callback, *args):
     from gi.repository import GLib
-    return _glib_idle_add(callback, *args)
+    return GLib.idle_add(callback, *args)
 
 
 class ClashApiClient:

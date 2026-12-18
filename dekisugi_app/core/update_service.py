@@ -18,7 +18,7 @@ import zipfile
 from dekisugi_app.common.constants import APP_VERSION, BASE_DIR, format_http_error, log_app_error
 from dekisugi_app.common.system_linux import _is_core_process_alive, run_user_systemctl
 from dekisugi_app.core.clash_api import _http_request_with_fallback
-from dekisugi_app.core.compat import check_core_cpu_compatibility, detect_core_goamd64
+from dekisugi_app.core.compat import check_core_cpu_compatibility, detect_core_goamd64, is_cpu_avx2_supported
 from dekisugi_app.core.lifecycle import graceful_stop_core
 from dekisugi_app.core.yaml_config import (
     apply_subscription_slots_state,
@@ -26,6 +26,7 @@ from dekisugi_app.core.yaml_config import (
     extract_secret_from_yaml,
     extract_subscription_urls,
     get_configured_proxy_port,
+    is_tun_enabled_in_yaml,
     update_yaml_external_controller,
     update_yaml_secret,
     update_yaml_tun_enable,
@@ -172,8 +173,7 @@ class UpdateService:
             saved_urls = extract_subscription_urls(old_raw)
             saved_secret = extract_secret_from_yaml(old_raw)
             saved_controller = extract_external_controller_from_yaml(old_raw)
-            m_tun = re.search(r'(?m)^tun:\s*\r?\n((?:[ \t]+.*\r?\n?)*)', old_raw)
-            saved_tun = bool(m_tun and re.search(r'(?im)^[ \t]*enable:\s*true\b', m_tun.group(1)))
+            saved_tun = is_tun_enabled_in_yaml(old_raw)
             m_mode = re.search(r'(?im)^mode:\s*([^\s#]+)', old_raw)
             saved_mode = m_mode.group(1).strip() if m_mode else "rule"
 
@@ -221,7 +221,7 @@ class UpdateService:
                     except Exception:
                         pass
                 shutil.copy2(src_f, dst_f)
-                if rel.endswith(".py") or rel.startswith("bin" + os.sep):
+                if rel.endswith((".py", ".sh", ".desktop")) or rel.startswith("bin" + os.sep):
                     os.chmod(dst_f, 0o755)
 
     @classmethod

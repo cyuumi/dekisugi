@@ -52,6 +52,7 @@ from dekisugi_app.core.yaml_config import (
     get_active_yaml_path,
     get_configured_controller_port,
     get_configured_proxy_port,
+    is_tun_enabled_in_yaml,
     is_valid_http_url,
     load_settings_global,
     save_subscription_urls_to_yaml,
@@ -2560,9 +2561,8 @@ systemctl --user set-environment http_proxy="http://127.0.0.1:$PROXY_PORT" https
         if os.path.exists(yaml_file):
             with open(yaml_file, "r", encoding="utf-8") as f:
                 content = f.read()
-            match = re.search(r'(\n\s*tun:\s*\n(?:\s+.*\n)*?\s*enable:\s*)(true|false)', content, re.IGNORECASE)
-            if match:
-                is_enable = match.group(2).lower() == "true"
+            is_enable = is_tun_enabled_in_yaml(content, default=None)
+            if is_enable is not None:
                 self._safe_sync_tun_switches(is_enable)
 
 
