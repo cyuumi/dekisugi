@@ -214,8 +214,28 @@ CONFIG_PATH="$BASE_DIR/config/$CONFIG_FILE"
 
 chmod +x "$BIN_PATH"
 
-# 🔍 智能检查配置中 tun 下的 enable 状态
-TUN_STATUS=$(awk '/^tun:/ {flag=1; next} /^[^ ]/ {flag=0} flag && /enable:/ {print $2; exit}' "$CONFIG_PATH" | tr -d '[:space:]"' | sed 's/#.*//')
+# 🔍 智能检查配置中 tun 下的 enable 状态（兼容标准缩进块与单行流式 tun: {enable: true}）
+TUN_STATUS=$(awk '
+    /^tun:[[:space:]]*\{/ {
+        low = tolower($0)
+        if (match(low, /enable:[[:space:]]*(true|false)/)) {
+            s = substr(low, RSTART, RLENGTH)
+            sub(/^enable:[[:space:]]*/, "", s)
+            print s
+            exit
+        }
+    }
+    /^tun:[[:space:]]*(#.*)?$/ {flag=1; next}
+    /^[^ \t]/ {flag=0}
+    flag && /^[ \t]+enable:[[:space:]]*/ {
+        line=$0
+        sub(/^[ \t]+enable:[[:space:]]*/, "", line)
+        sub(/#.*$/, "", line)
+        gsub(/[[:space:]"\047]/, "", line)
+        print tolower(line)
+        exit
+    }
+' "$CONFIG_PATH")
 
 # 检测使用 KDE 5 还是 KDE 6
 if command -v kwriteconfig6 &> /dev/null; then
@@ -792,10 +812,25 @@ def apply_subscription_slots_state(content, url1, url2, url3):
 
 
 def update_yaml_tun_enable(content, enable, settings=None):
-    """Update tun.enable boolean in YAML content, inserting modern default tun block if absent."""
+    """Update tun.enable boolean in YAML content (block or inline flow), inserting modern default tun block if absent."""
     enable_str = "true" if enable else "false"
     nl = "\r\n" if "\r\n" in content else "\n"
-    m = re.search(r'(?m)^tun:\s*\r?\n((?:[ \t]+.*\r?\n?)*)', content)
+    m_inline = re.search(r'(?m)^tun:[ \t]*\{([^\r\n]*)\}([ \t]*(?:#[^\r\n]*)?)(?=\r?$)', content)
+    if m_inline:
+        inner = m_inline.group(1)
+        trailing = m_inline.group(2) or ""
+        if re.search(r'(?i)\benable\s*:\s*(?:true|false)\b', inner):
+            new_inner = re.sub(
+                r'(?i)(\benable\s*:\s*)(?:true|false)\b',
+                r'\g<1>' + enable_str,
+                inner,
+                count=1,
+            )
+        else:
+            stripped = inner.strip()
+            new_inner = f"enable: {enable_str}, {stripped}" if stripped else f"enable: {enable_str}"
+        return content[:m_inline.start()] + f"tun: {{{new_inner}}}{trailing}" + content[m_inline.end():]
+    m = re.search(r'(?m)^tun:[ \t]*(?:#[^\r\n]*)?\r?\n((?:[ \t]+.*\r?\n?)*)', content)
     if m:
         tun_body = m.group(1)
         if re.search(r'(?im)^([ \t]*enable:\s*)(true|false)\b', tun_body):
@@ -2194,12 +2229,19 @@ try:
 except (ValueError, ImportError):
     HAS_GTKSOURCE = False
 
-try:
-    gi.require_version('AppIndicator3', '0.1')
-    from gi.repository import AppIndicator3 as appindicator
-    HAS_APPINDICATOR = True
-except (ValueError, ImportError):
-    HAS_APPINDICATOR = False
+HAS_APPINDICATOR = False
+appindicator = None
+for _ind_ns in ("AppIndicator3", "AyatanaAppIndicator3"):
+    try:
+        gi.require_version(_ind_ns, "0.1")
+        if _ind_ns == "AppIndicator3":
+            from gi.repository import AppIndicator3 as appindicator
+        else:
+            from gi.repository import AyatanaAppIndicator3 as appindicator
+        HAS_APPINDICATOR = True
+        break
+    except (ValueError, ImportError):
+        continue
 
 # ============================================================
 #  全局 CSS 样式 (1:1 还原 Windows Dekisugiwin Morandi Retro 调色体系)
@@ -16134,45 +16176,64 @@ Icon={os.path.join(BASE_DIR, "dekisugi.png")}
 
 
 
-import psutil
-
-def kill_old_gui():
-    import os
-    current_pid = os.getpid()
-    
-    # 检查当前实例是否为游戏模式
-    is_current_game_mode = (
-        os.environ.get("XDG_CURRENT_DESKTOP") == "gamescope" or 
-        os.environ.get("SteamTenfoot") == "1" or 
-        os.environ.get("DEKISUGI_TEST_GAMEMODE") == "1"
+def _is_gamemode_env(env_dict):
+    return (
+        env_dict.get("XDG_CURRENT_DESKTOP") == "gamescope"
+        or env_dict.get("SteamTenfoot") == "1"
+        or env_dict.get("DEKISUGI_TEST_GAMEMODE") == "1"
     )
 
-    for p in psutil.process_iter(['pid', 'cmdline', 'environ']):
+
+def kill_old_gui():
+    """Terminate older GUI instances of the same session mode using stdlib /proc inspection (no psutil)."""
+    current_pid = os.getpid()
+    is_current_game_mode = _is_gamemode_env(os.environ)
+    excluded_flags = {"--start-foreground", "--stop", "--update", "--pull-native", "--start"}
+
+    try:
+        pid_entries = os.listdir("/proc")
+    except OSError:
+        return
+
+    for entry in pid_entries:
+        if not entry.isdigit():
+            continue
+        pid = int(entry)
+        if pid == current_pid:
+            continue
         try:
-            cmd = p.info.get('cmdline')
-            if cmd and len(cmd) > 1 and 'dekisugi' in cmd[1] and '.py' in cmd[1]:
-                # Exclude core service, stop command, update, pull-native
-                if '--start-foreground' not in cmd and '--stop' not in cmd and '--update' not in cmd and '--pull-native' not in cmd and '--start' not in cmd:
-                    if p.info['pid'] != current_pid:
-                        try:
-                            # 检查目标进程是否为游戏模式
-                            env = p.info.get('environ') or {}
-                            is_p_game_mode = (
-                                env.get("XDG_CURRENT_DESKTOP") == "gamescope" or 
-                                env.get("SteamTenfoot") == "1" or 
-                                env.get("DEKISUGI_TEST_GAMEMODE") == "1"
-                            )
-                            
-                            # 只有在同种模式下（同为桌面模式，或同为游戏模式），才互相杀除
-                            if is_current_game_mode == is_p_game_mode:
-                                print(f"Killing old GUI instance PID {p.info['pid']} (Game Mode: {is_p_game_mode})")
-                                p.terminate()
-                                p.wait(timeout=2)
-                        except psutil.TimeoutExpired:
-                            p.kill()
-                        except psutil.AccessDenied:
-                            pass
-        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            with open(f"/proc/{pid}/cmdline", "rb") as cf:
+                raw_cmd = cf.read()
+            if not raw_cmd:
+                continue
+            cmd = [arg.decode("utf-8", errors="ignore") for arg in raw_cmd.split(b"\x00") if arg]
+            if len(cmd) <= 1 or "dekisugi" not in cmd[1] or ".py" not in cmd[1]:
+                continue
+            if any(flag in cmd for flag in excluded_flags):
+                continue
+
+            env = {}
+            try:
+                with open(f"/proc/{pid}/environ", "rb") as ef:
+                    for item in ef.read().split(b"\x00"):
+                        if b"=" in item:
+                            k, v = item.split(b"=", 1)
+                            env[k.decode("utf-8", errors="ignore")] = v.decode("utf-8", errors="ignore")
+            except (OSError, PermissionError, FileNotFoundError):
+                env = {}
+
+            is_p_game_mode = _is_gamemode_env(env)
+            if is_current_game_mode != is_p_game_mode:
+                continue
+
+            print(f"Killing old GUI instance PID {pid} (Game Mode: {is_p_game_mode})")
+            os.kill(pid, signal.SIGTERM)
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline and os.path.exists(f"/proc/{pid}"):
+                time.sleep(0.05)
+            if os.path.exists(f"/proc/{pid}"):
+                os.kill(pid, signal.SIGKILL)
+        except (ProcessLookupError, FileNotFoundError, PermissionError, OSError):
             pass
 
 def main():
