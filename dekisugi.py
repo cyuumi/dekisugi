@@ -27,6 +27,7 @@ from dekisugi_app.common.constants import (
     NO_PROXY_CSV,
     START_SH,
     STOP_SH,
+    run_startup_auto_heal_cleanup,
 )
 from dekisugi_app.common.theme import CSS, CSS_GAME_MODE
 from dekisugi_app.common.system_linux import (
@@ -34,8 +35,11 @@ from dekisugi_app.common.system_linux import (
     check_user_password_set,
     detect_linux_tun_conflicts,
     ensure_mihomo_executable,
+    handle_restart_wait_arg,
     kill_old_gui,
+    restore_saved_system_proxy_transactional,
     sync_desktop_and_menu_shortcuts,
+    terminate_process_with_confirm,
 )
 from dekisugi_app.core.yaml_config import (
     apply_subscription_slots_state,
@@ -45,6 +49,7 @@ from dekisugi_app.core.yaml_config import (
     get_effective_readable_config_path,
     invalidate_secret_cache,
     is_tun_enabled_in_yaml,
+    resolve_safe_provider_dest_path,
     sanitize_native_clash_yaml,
     save_subscription_urls_to_yaml,
     set_provider_additional_prefix,

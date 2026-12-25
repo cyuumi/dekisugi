@@ -30,6 +30,8 @@ from dekisugi_app.common.system_linux import (
     clear_system_proxy_completely,
     ensure_mihomo_executable,
     run_user_systemctl,
+    start_process_with_log_fd,
+    terminate_process_with_confirm,
 )
 from dekisugi_app.core.clash_api import _ctrl_api_simple, _http_request_with_fallback, _query_live_tun_state
 from dekisugi_app.core.compat import test_yaml_config_with_core
@@ -79,8 +81,12 @@ def run_embedded_script(script_content, *args, detach=False, exec_replace=False)
             raise
     elif detach:
         os.makedirs(LOG_DIR, exist_ok=True)
-        log_file = open(os.path.join(LOG_DIR, "core_start.log"), "a")
-        subprocess.Popen(cmd, stdout=log_file, stderr=log_file, preexec_fn=os.setpgrp)
+        start_process_with_log_fd(
+            cmd,
+            os.path.join(LOG_DIR, "core_start.log"),
+            cwd=BASE_DIR,
+            detach_pgrp=True,
+        )
     else:
         try:
             res = subprocess.run(cmd)
@@ -158,8 +164,11 @@ def download_and_wash_config(url, filename="config.yaml"):
         )
         content = _strip_bom(raw_bytes.decode("utf-8", errors="replace"))
         target_path = os.path.join(CONFIG_DIR, filename)
-        with open(target_path, "w", encoding="utf-8", newline="\n") as f:
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        tmp_path = f"{target_path}.{os.getpid()}.{threading.get_ident()}.tmp"
+        with open(tmp_path, "w", encoding="utf-8", newline="\n") as f:
             f.write(content.replace("\r\n", "\n"))
+        os.replace(tmp_path, target_path)
         return True
     except Exception as e:
         log_app_error("download_and_wash_config", e)
@@ -229,16 +238,20 @@ def _classify_core_stop(systemd_show_stdout, intentional_recent=False):
     return "crash", exit_info
 
 
-def graceful_stop_core(skip_delayed_dns_flush=False, stop_systemd_service=True):
-    """Graceful shutdown: PATCH tun=false + DELETE /connections -> wait TUN release -> stop/SIGTERM/SIGKILL -> clear proxy -> 2-stage DNS flush."""
+def graceful_stop_core(skip_delayed_dns_flush=False, stop_systemd_service=True, base_dir=BASE_DIR):
+    """Graceful shutdown: PATCH tun=false + DELETE /connections -> wait TUN release -> scoped stop w/ confirm -> transactional proxy restore -> DNS flush.
+
+    Returns True iff no mihomo process scoped to base_dir remains alive.
+    """
     _mark_intentional_stop()
-    had_running = _is_core_process_alive()
+    had_running = _is_core_process_alive(base_dir)
     was_tun = False
+    confirmed_stopped = True
     try:
         if had_running:
-            cport = get_configured_controller_port()
+            cport = get_configured_controller_port(base_dir)
             live_tun = _query_live_tun_state(cport, timeout=0.3)
-            was_tun = live_tun if live_tun is not None else _is_tun_enabled_in_active_yaml()
+            was_tun = live_tun if live_tun is not None else _is_tun_enabled_in_active_yaml(base_dir)
             if live_tun is True:
                 patched = _ctrl_api_simple("PATCH", "/configs", cport, {"tun": {"enable": False}}, timeout=0.6)
                 _ctrl_api_simple("DELETE", "/connections", cport, timeout=0.4)
@@ -257,24 +270,16 @@ def graceful_stop_core(skip_delayed_dns_flush=False, stop_systemd_service=True):
             except Exception as e:
                 log_app_error("graceful_stop_core.systemd", e)
 
-        # Terminate any remaining mihomo processes cleanly (SIGTERM -> wait 800ms -> SIGKILL)
-        pids = _list_mihomo_pids()
+        # Terminate any remaining path-scoped mihomo processes cleanly (SIGTERM 1.5s -> SIGKILL 1.0s w/ confirm)
+        pids = _list_mihomo_pids(base_dir)
         for pid in pids:
-            try:
-                os.kill(pid, signal.SIGTERM)
-            except Exception:
-                pass
-        if pids:
-            deadline = time.monotonic() + 0.8
-            while time.monotonic() < deadline and _list_mihomo_pids():
-                time.sleep(0.05)
-            for pid in _list_mihomo_pids():
-                try:
-                    os.kill(pid, signal.SIGKILL)
-                except Exception:
-                    pass
+            if not terminate_process_with_confirm(pid, grace_sec=1.5, kill_sec=1.0):
+                confirmed_stopped = False
 
-        clear_system_proxy_completely()
+        if _list_mihomo_pids(base_dir):
+            confirmed_stopped = False
+
+        clear_system_proxy_completely(base_dir=base_dir)
         _flush_linux_dns_caches()
 
         if had_running and not skip_delayed_dns_flush:
@@ -283,11 +288,13 @@ def graceful_stop_core(skip_delayed_dns_flush=False, stop_systemd_service=True):
                 _flush_linux_dns_caches()
             def _delayed_flush():
                 time.sleep(0.8 if was_tun else 0.4)
-                if not _is_core_process_alive():
+                if not _is_core_process_alive(base_dir):
                     _flush_linux_dns_caches()
             threading.Thread(target=_delayed_flush, daemon=True).start()
     except Exception as e:
         log_app_error("graceful_stop_core", e)
+        confirmed_stopped = not _is_core_process_alive(base_dir)
+    return confirmed_stopped
 
 
 def stop_daemon_global():

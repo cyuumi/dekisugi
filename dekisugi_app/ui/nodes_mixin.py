@@ -4,6 +4,7 @@ import time
 
 from dekisugi_app.common.constants import log_app_error, trim_memory
 from dekisugi_app.core.clash_api import (
+    ProxyPreloadCache,
     are_string_lists_equal,
     extract_live_group_members,
     extract_provider_node_names,
@@ -77,6 +78,8 @@ class NodesViewMixin:
         if clear_cache:
             self._cached_proxies = {}
             self._cached_providers = {}
+            if hasattr(self, "_preload_cache") and self._preload_cache is not None:
+                self._preload_cache.reset()
             try:
                 with GroupIconHelper._lock:
                     GroupIconHelper._mem_cache.clear()
@@ -333,12 +336,23 @@ class NodesViewMixin:
         return nodes_box
 
 
+    def _ensure_preload_cache(self):
+        cache = getattr(self, "_preload_cache", None)
+        if cache is None:
+            cache = ProxyPreloadCache()
+            self._preload_cache = cache
+        return cache
+
+
     def _update_nodes_view_state(self):
         if not hasattr(self, "nodes_view"):
             return
+        self._ensure_preload_cache()
         is_running = (getattr(self, "_core_status", "") == "running") or self._is_core_running()
         is_native = (self.settings.get("RunMode") == "native")
         if not is_running:
+            self._nodes_empty_reason = "core_stopped"
+            self._ensure_preload_cache().reset()
             if hasattr(self, "nodes_top_bar"):
                 self.nodes_top_bar.set_no_show_all(True)
                 self.nodes_top_bar.hide()
@@ -353,6 +367,7 @@ class NodesViewMixin:
                 self.nodes_empty_box.show_all()
             return
 
+        self._nodes_empty_reason = ""
         if hasattr(self, "nodes_empty_box"):
             self.nodes_empty_box.set_no_show_all(True)
             self.nodes_empty_box.hide()
@@ -670,6 +685,7 @@ class NodesViewMixin:
         if not isinstance(proxies, dict):
             return False
         self._cached_proxies = proxies
+        self._ensure_preload_cache().set_proxies(proxies)
 
         # 合并已缓存的 provider 真实节点进 _cached_proxies
         if hasattr(self, '_cached_providers') and isinstance(self._cached_providers, dict):
@@ -1023,6 +1039,11 @@ class NodesViewMixin:
         if not isinstance(providers, dict):
             return False
         self._cached_providers = providers
+        valid_prov_cnt = sum(
+            1 for k, p in providers.items()
+            if isinstance(p, dict) and p.get("vehicleType") in ("HTTP", "File") and k not in ("default", "Compatible")
+        )
+        self._ensure_preload_cache().set_providers(providers, providers_count=valid_prov_cnt, completed=True)
 
         # 将所有来自 proxy-providers 的真实节点注入并合并到 _cached_proxies 中
         if not hasattr(self, '_cached_proxies') or not isinstance(self._cached_proxies, dict):

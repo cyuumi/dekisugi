@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """
-Check source hygiene and assemble dual-variant Linux release archives for Dekisugi:
+Check source hygiene and assemble triple-variant Linux release archives for Dekisugi:
   - dekisugi-linux-amd64-<ver>.tar.gz             (Standard, GOAMD64=v3 AVX2 mihomo)
   - dekisugi-linux-amd64-<ver>-compatible.tar.gz  (Compatible, GOAMD64=v1 mihomo)
+  - dekisugi-linux-amd64-<ver>_panel.tar.gz       (Panel-only light update, no core/GeoData/Zashboard)
 """
+
+DEFAULT_MIHOMO_TAG = "v1.19.34"
 
 import argparse
 import ast
@@ -444,6 +447,7 @@ def _create_deterministic_targz(stage_root: str, folder_name: str, out_tar_path:
 
 
 def _copy_base_tree(root: str, dst: str) -> None:
+    os.makedirs(dst, exist_ok=True)
     for fname in ("dekisugi.py", "qrcodegen.py", "dekisugi.png", "Start_Dekisugi.sh", "Dekisugi.desktop", "README.md", "CHANGELOG.md", "LICENSE", "THIRD_PARTY_NOTICES.md"):
         shutil.copy2(os.path.join(root, fname), os.path.join(dst, fname))
     shutil.copytree(
@@ -458,13 +462,30 @@ def _copy_base_tree(root: str, dst: str) -> None:
     shutil.copytree(os.path.join(root, "config", "rules"), os.path.join(cfg_dst, "rules"))
 
 
+def package_panel_archive(root: str, version: str, out_dir: str) -> tuple[str, str]:
+    """Assemble lightweight _panel.tar.gz containing only panel code, rules, icons, and licenses."""
+    ver = version.strip()
+    if not ver.startswith(("v", "V")):
+        ver = "v" + ver
+    os.makedirs(out_dir, exist_ok=True)
+    folder_name = f"dekisugi-linux-amd64-{ver}_panel"
+    with tempfile.TemporaryDirectory() as tmp:
+        stage = os.path.join(tmp, "stage_panel")
+        _copy_base_tree(root, stage)
+        out_tar = os.path.abspath(os.path.join(out_dir, f"{folder_name}.tar.gz"))
+        tar_sha = _create_deterministic_targz(stage, folder_name, out_tar)
+    print(f"[packaged-panel] {out_tar} (sha256={tar_sha})")
+    return out_tar, tar_sha
+
+
 def package_releases(root: str, version: str, mihomo_tag: str, zashboard_tag: str, geo_tag: str, out_dir: str, manifest_out: str) -> None:
     ver = version.strip()
     if not ver.startswith(("v", "V")):
         ver = "v" + ver
     os.makedirs(out_dir, exist_ok=True)
 
-    mihomo_rel = _resolve_release("MetaCubeX/mihomo", mihomo_tag)
+    eff_mihomo_tag = (mihomo_tag or "").strip() or DEFAULT_MIHOMO_TAG
+    mihomo_rel = _resolve_release("MetaCubeX/mihomo", eff_mihomo_tag)
     m_tag = mihomo_rel["tag_name"]
     zash_rel = _resolve_release("Zephyruso/zashboard", zashboard_tag)
     z_tag = zash_rel["tag_name"]
@@ -531,12 +552,16 @@ def package_releases(root: str, version: str, mihomo_tag: str, zashboard_tag: st
             built[key] = (out_tar, tar_sha)
             print(f"[packaged] {out_tar} (sha256={tar_sha})")
 
+        panel_tar, panel_sha = package_panel_archive(root, ver, out_dir)
+
         manifest = {
             "Version": ver,
             "StandardTar": built["standard"][0],
             "StandardTarSha256": built["standard"][1],
             "CompatTar": built["compatible"][0],
             "CompatTarSha256": built["compatible"][1],
+            "PanelTar": panel_tar,
+            "PanelTarSha256": panel_sha,
             "MihomoTag": m_tag,
             "MihomoStdGzSha256": m_std_sha,
             "MihomoCmpGzSha256": m_cmp_sha,
@@ -555,8 +580,9 @@ def package_releases(root: str, version: str, mihomo_tag: str, zashboard_tag: st
 def main():
     parser = argparse.ArgumentParser(description="Dekisugi Linux release hygiene check & packager")
     parser.add_argument("--check-only", action="store_true", help="Run hygiene/leak/syntax checks only")
-    parser.add_argument("--version", default="v1.0.0")
-    parser.add_argument("--mihomo-tag", default="")
+    parser.add_argument("--panel-only", action="store_true", help="Build offline _panel.tar.gz only (no network downloads)")
+    parser.add_argument("--version", default="v1.0.3")
+    parser.add_argument("--mihomo-tag", default=DEFAULT_MIHOMO_TAG)
     parser.add_argument("--zashboard-tag", default="")
     parser.add_argument("--geo-tag", default="latest")
     parser.add_argument("--out-dir", default="dist")
@@ -566,6 +592,13 @@ def main():
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     verify_repo_hygiene(root)
     if args.check_only:
+        return 0
+    if args.panel_only:
+        panel_tar, panel_sha = package_panel_archive(root, args.version, args.out_dir)
+        if args.manifest_out:
+            os.makedirs(os.path.dirname(os.path.abspath(args.manifest_out)), exist_ok=True)
+            with open(args.manifest_out, "w", encoding="utf-8") as mf:
+                json.dump({"Version": args.version, "PanelTar": panel_tar, "PanelTarSha256": panel_sha}, mf, indent=2)
         return 0
     package_releases(root, args.version, args.mihomo_tag, args.zashboard_tag, args.geo_tag, args.out_dir, args.manifest_out)
     return 0

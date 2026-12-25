@@ -1,5 +1,6 @@
 """Dekisugi module: core/clash_api.py."""
 
+from dataclasses import dataclass
 import json
 import os
 import re
@@ -12,6 +13,57 @@ import urllib.error
 
 from dekisugi_app.common.constants import BASE_DIR
 from dekisugi_app.core.yaml_config import get_configured_controller_port, get_configured_secret
+
+
+@dataclass(frozen=True)
+class ProxyPreloadSnapshot:
+    """Immutable snapshot of /proxies and /providers/proxies state for torn-read-free access."""
+    proxies: object
+    providers: object
+    providers_count: int
+    providers_fetch_completed: bool
+    timestamp: float
+
+
+class ProxyPreloadCache:
+    """Thread-safe container publishing immutable ProxyPreloadSnapshot instances."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._snapshot = ProxyPreloadSnapshot({}, {}, 0, False, 0.0)
+
+    def get_snapshot(self):
+        with self._lock:
+            return self._snapshot
+
+    def set_proxies(self, proxies_dict):
+        data = dict(proxies_dict) if isinstance(proxies_dict, dict) else {}
+        with self._lock:
+            cur = self._snapshot
+            self._snapshot = ProxyPreloadSnapshot(
+                proxies=data,
+                providers=cur.providers,
+                providers_count=cur.providers_count,
+                providers_fetch_completed=cur.providers_fetch_completed,
+                timestamp=time.time(),
+            )
+
+    def set_providers(self, providers_dict, providers_count=None, completed=True):
+        data = dict(providers_dict) if isinstance(providers_dict, dict) else {}
+        cnt = int(providers_count) if providers_count is not None else len(data)
+        with self._lock:
+            cur = self._snapshot
+            self._snapshot = ProxyPreloadSnapshot(
+                proxies=cur.proxies,
+                providers=data,
+                providers_count=max(0, cnt),
+                providers_fetch_completed=bool(completed),
+                timestamp=time.time(),
+            )
+
+    def reset(self):
+        with self._lock:
+            self._snapshot = ProxyPreloadSnapshot({}, {}, 0, False, 0.0)
 
 def _is_loopback_url(url):
     try:
@@ -48,6 +100,11 @@ def _http_request_with_fallback(url, use_proxy_first=False, proxy_port=7890, hea
     )
     last_ex = None
     ctx = ssl.create_default_context()
+    if hasattr(ssl, "TLSVersion"):
+        try:
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        except Exception:
+            pass
     for proxies in strategies:
         try:
             handler = urllib.request.ProxyHandler(proxies)

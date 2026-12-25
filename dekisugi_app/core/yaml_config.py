@@ -13,7 +13,89 @@ from dekisugi_app.core.yaml_merge import has_effective_override_content
 
 BLOCK_OVERRIDE_PARTS = ("dns", "sniffer", "hosts", "rules")
 _SETTINGS_LOCK = threading.Lock()
+_YAML_WRITE_LOCK = threading.Lock()
 _SECRET_CACHE_LOCK = threading.Lock()
+
+_PROTECTED_CFG_ROOT_FILES = frozenset({
+    "config.yaml",
+    "original.yaml",
+    "runtime.yaml",
+    "default.yaml",
+    "settings.json",
+    "settings.xml",
+    "override.yaml",
+    "proxy_backup.json",
+    "uwp_added.txt",
+})
+
+
+def resolve_safe_provider_dest_path(config_file_path, provider_name, sub_path):
+    """Validate and resolve a proxy-provider fallback destination strictly inside config_dir.
+
+    Blocks absolute/UNC/drive paths, '..', sibling-prefix bypasses, symlink escapes,
+    unsafe provider_name, configFilePath itself, root core/config files, and overrides/*.
+    Returns resolved absolute path or None if unsafe.
+    """
+    if not config_file_path:
+        return None
+    cfg_abs = os.path.abspath(config_file_path)
+    cfg_real = os.path.realpath(os.path.dirname(cfg_abs))
+    cfg_file_real = os.path.realpath(cfg_abs)
+
+    raw_sub = str(sub_path or "").strip()
+    raw_name = str(provider_name or "").strip()
+
+    if "\x00" in raw_sub or "\x00" in raw_name:
+        return None
+
+    if not raw_sub:
+        if not raw_name or raw_name in (".", "..") or any(ch in raw_name for ch in ("/", "\\", ":")):
+            return None
+        candidate_rel = os.path.join("proxies", f"{raw_name}.yaml")
+    else:
+        # Block Windows drive letters, UNC paths, and POSIX/Windows root paths upfront
+        if (
+            raw_sub.startswith(("/", "\\"))
+            or raw_sub.startswith("\\\\")
+            or bool(re.match(r"^[A-Za-z]:", raw_sub))
+        ):
+            return None
+        norm_posix = raw_sub.replace("\\", "/")
+        parts = [p for p in norm_posix.split("/") if p != ""]
+        if any(p == ".." for p in parts):
+            return None
+        candidate_rel = os.path.join(*parts) if parts else ""
+        if not candidate_rel:
+            return None
+
+    # Validate provider_name safety even when sub_path is given (blocks '../evil', 'a/b', 'C:evil')
+    if raw_name and (raw_name in (".", "..") or any(ch in raw_name for ch in ("/", "\\", ":"))):
+        return None
+
+    dest_joined = os.path.join(cfg_real, candidate_rel)
+    dest_real = os.path.realpath(dest_joined)
+
+    # Strict prefix guard against sibling-prefix bypass (e.g. config_evil) and symlink escape
+    if not dest_real.startswith(cfg_real + os.sep):
+        return None
+
+    if os.path.normcase(dest_real) == os.path.normcase(cfg_file_real):
+        return None
+
+    rel_from_cfg = os.path.relpath(dest_real, cfg_real).replace("\\", "/")
+    rel_parts = rel_from_cfg.split("/")
+    if not rel_parts or rel_parts[0] == "..":
+        return None
+
+    # Block everything under config/overrides/
+    if rel_parts[0].lower() == "overrides":
+        return None
+
+    # Block protected files directly under config/ root (subdirs like ./proxies/config.yaml remain allowed)
+    if len(rel_parts) == 1 and rel_parts[0].lower() in _PROTECTED_CFG_ROOT_FILES:
+        return None
+
+    return dest_real
 
 
 _SECRET_CACHE = {"path": "", "mtime_ns": -1, "size": -1, "value": ""}
@@ -263,8 +345,11 @@ def save_subscription_urls_to_yaml(config_dir, urls):
                 except Exception:
                     pass
     content = apply_subscription_slots_state(content, norm_urls[0], norm_urls[1], norm_urls[2])
-    with open(yaml_file, "w", encoding="utf-8", newline="\n") as f:
-        f.write(content.replace("\r\n", "\n"))
+    tmp_file = f"{yaml_file}.{os.getpid()}.{threading.get_ident()}.tmp"
+    with _YAML_WRITE_LOCK:
+        with open(tmp_file, "w", encoding="utf-8", newline="\n") as f:
+            f.write(content.replace("\r\n", "\n"))
+        os.replace(tmp_file, yaml_file)
     return True
 
 

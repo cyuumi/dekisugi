@@ -541,21 +541,54 @@ def _remove_old_artifact_path(path):
         pass
 
 
+def _heal_or_remove_old_file(old_path, base_dir):
+    """Restore a missing or 0-byte target from its non-empty .old backup; otherwise delete stale .old."""
+    try:
+        orig_path = old_path[:-4]
+        if os.path.isfile(old_path) and os.path.getsize(old_path) > 0:
+            orig_missing = not os.path.exists(orig_path)
+            orig_empty = os.path.isfile(orig_path) and os.path.getsize(orig_path) == 0
+            if orig_missing or orig_empty:
+                os.replace(old_path, orig_path)
+                if orig_path.endswith((".py", ".sh", ".desktop")) or os.path.basename(orig_path) == "mihomo":
+                    try:
+                        os.chmod(orig_path, 0o755)
+                    except Exception:
+                        pass
+                rel = os.path.relpath(orig_path, base_dir)
+                log_app_error("startup_auto_heal", f"Restored missing/empty {rel} from .old")
+                return "restored"
+        _remove_old_artifact_path(old_path)
+        return "removed"
+    except Exception as e:
+        log_app_error("_heal_or_remove_old_file", e)
+        return "error"
+
+
 def cleanup_leftover_update_artifacts(base_dir=BASE_DIR):
-    """Remove leftover temp_update/ directories and *.old backup files on cold startup."""
+    """Auto-heal missing/empty files from .old backups, then remove stale temp_update/, *.old, and *.new artifacts."""
+    result = {"restored": [], "removed": []}
     try:
         temp_upd = os.path.join(base_dir, "temp_update")
         if os.path.isdir(temp_upd):
             shutil.rmtree(temp_upd, ignore_errors=True)
+            result["removed"].append(temp_upd)
+
         for scan_dir in (base_dir, os.path.join(base_dir, "bin")):
             if os.path.isdir(scan_dir):
-                for entry in os.listdir(scan_dir):
+                for entry in sorted(os.listdir(scan_dir)):
+                    full_p = os.path.join(scan_dir, entry)
                     if entry.endswith(".old"):
-                        _remove_old_artifact_path(os.path.join(scan_dir, entry))
+                        action = _heal_or_remove_old_file(full_p, base_dir)
+                        if action in result:
+                            result[action].append(full_p[:-4] if action == "restored" else full_p)
+                    elif entry.endswith(".new"):
+                        _remove_old_artifact_path(full_p)
+                        result["removed"].append(full_p)
 
         walk_specs = [
             (os.path.join(base_dir, "dekisugi_app"), {"__pycache__"}),
-            (os.path.join(base_dir, "config"), {"proxies", "log"}),
+            (os.path.join(base_dir, "config"), {"proxies", "log", "overrides"}),
         ]
         for root_dir, pruned_dirs in walk_specs:
             if not os.path.isdir(root_dir):
@@ -563,16 +596,27 @@ def cleanup_leftover_update_artifacts(base_dir=BASE_DIR):
             for cur_root, dirs, files in os.walk(root_dir):
                 for dname in list(dirs):
                     dpath = os.path.join(cur_root, dname)
-                    if dname.endswith(".old"):
+                    if dname.endswith(".old") or dname.endswith(".new"):
                         _remove_old_artifact_path(dpath)
+                        result["removed"].append(dpath)
                         dirs.remove(dname)
                     elif dname in pruned_dirs:
                         dirs.remove(dname)
-                for fname in files:
+                for fname in sorted(files):
+                    fpath = os.path.join(cur_root, fname)
                     if fname.endswith(".old"):
-                        _remove_old_artifact_path(os.path.join(cur_root, fname))
+                        action = _heal_or_remove_old_file(fpath, base_dir)
+                        if action in result:
+                            result[action].append(fpath[:-4] if action == "restored" else fpath)
+                    elif fname.endswith(".new"):
+                        _remove_old_artifact_path(fpath)
+                        result["removed"].append(fpath)
     except Exception as e:
         log_app_error("cleanup_leftover_update_artifacts", e)
+    return result
+
+
+run_startup_auto_heal_cleanup = cleanup_leftover_update_artifacts
 
 
 def format_http_error(ex):

@@ -1,21 +1,25 @@
-"""Dekisugi module: core/update_service.py."""
+"""Dekisugi module: core/update_service.py (SHA-256 Fail-Closed, atomic rollback, _panel light update, multi-route download)."""
 
+from dataclasses import dataclass
+from enum import IntEnum
 import hashlib
 import json
 import os
 import re
 import shutil
+import socket
 import ssl
+import subprocess
 import sys
 import tarfile
 import threading
 import time
-import urllib.request
-import urllib.parse
 import urllib.error
+import urllib.parse
+import urllib.request
 import zipfile
 
-from dekisugi_app.common.constants import APP_VERSION, BASE_DIR, format_http_error, log_app_error
+from dekisugi_app.common.constants import APP_VERSION, BASE_DIR, MAIN_SCRIPT, format_http_error, log_app_error
 from dekisugi_app.common.system_linux import _is_core_process_alive, run_user_systemctl
 from dekisugi_app.core.clash_api import _http_request_with_fallback
 from dekisugi_app.core.compat import check_core_cpu_compatibility, detect_core_goamd64, is_cpu_avx2_supported
@@ -34,8 +38,68 @@ from dekisugi_app.core.yaml_config import (
 from dekisugi_app.ui.dialogs import CenterMsgBox, _make_bilingual_dialog_btn, attach_dialog_to_parent, draw_vector_badge
 from dekisugi_app.ui.gtk_compat import GLib, Gtk
 
+
+class UpdateInstallMode(IntEnum):
+    CANCEL = 0
+    PANEL_ONLY = 1
+    FULL_BUNDLE = 2
+
+
+@dataclass(frozen=True)
+class DownloadRoute:
+    url: str
+    label: str
+    proxy_address: str = ""
+    force_direct: bool = False
+
+
+SLOW_SWITCH_WARMUP_SEC = 6.0
+SLOW_SWITCH_MIN_BYTES_PER_SEC = 81920.0  # 80 KB/s
+SLOW_SWITCH_SKIP_RATIO = 0.85
+
+_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_PANEL_NAME_RE = re.compile(r"(?:^|[-_.])(panel|lite|light)(?:[-_.]|$)", re.IGNORECASE)
+_COMPAT_NAME_RE = re.compile(r"(?:^|[-_.])(compatible|compat|no[-_]?avx\d*|goamd64[-_]?v1|v1(?!\.\d))(?:[-_.]|$)", re.IGNORECASE)
+
+
+def _make_tls12_context():
+    ctx = ssl.create_default_context()
+    if hasattr(ssl, "TLSVersion"):
+        try:
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        except Exception:
+            pass
+    return ctx
+
+
+def _compute_file_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            chunk = f.read(1024 * 1024)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest().lower()
+
+
+def _format_speed(bytes_per_sec):
+    bps = max(0.0, float(bytes_per_sec or 0.0))
+    if bps >= 1024.0 * 1024.0:
+        return f"{bps / (1024.0 * 1024.0):.1f} MB/s"
+    return f"{bps / 1024.0:.0f} KB/s"
+
+
+def _strip_archive_exts(name):
+    low = (name or "").lower()
+    for ext in (".tar.gz", ".tgz", ".zip"):
+        if low.endswith(ext):
+            return name[: -len(ext)]
+    return os.path.splitext(name or "")[0]
+
+
 class UpdateService:
-    """In-app self-updater with AVX2 dual-package selection, SHA-256 verification, and non-destructive config migration."""
+    """In-app self-updater with _panel light updates, AVX2 dual-package selection, SHA-256 Fail-Closed, and atomic rollback."""
 
     RELEASES_PAGE_URL = "https://github.com/cyuumi/dekisugi/releases/latest"
 
@@ -68,64 +132,314 @@ class UpdateService:
 
     @staticmethod
     def _parse_ver_tuple(ver_str):
-        nums = [int(x) for x in re.findall(r'\d+', str(ver_str or "0"))]
+        nums = [int(x) for x in re.findall(r"\d+", str(ver_str or "0"))]
         while len(nums) < 3:
             nums.append(0)
         return tuple(nums[:4])
 
     @staticmethod
-    def _select_best_asset(assets, avx2_supported):
-        candidates = []
+    def is_valid_elf_binary(path):
+        """Return True if path is > 100 KB and begins with ELF magic bytes."""
+        if not path or not os.path.isfile(path):
+            return False
+        try:
+            if os.path.getsize(path) <= 102400:
+                return False
+            with open(path, "rb") as f:
+                hdr = f.read(4)
+            return hdr == b"\x7fELF"
+        except Exception:
+            return False
+
+    @staticmethod
+    def verify_file_sha256(path, expected):
+        """Strict Fail-Closed SHA-256 verification requiring a 64-hex expected digest."""
+        if not path or not os.path.isfile(path):
+            return False
+        clean = str(expected or "").strip().lower()
+        if not _SHA256_RE.match(clean):
+            return False
+        try:
+            return _compute_file_sha256(path) == clean
+        except Exception:
+            return False
+
+    @staticmethod
+    def select_release_assets(assets, prefer_compatible):
+        """Split release assets into (full_asset, panel_asset) for Linux."""
+        panel_assets = []
+        compat_assets = []
+        std_assets = []
+
         for a in assets or []:
             if not isinstance(a, dict):
                 continue
-            name = (a.get("name") or "")
-            url = (a.get("browser_download_url") or "")
+            name = str(a.get("name") or "")
+            url = str(a.get("browser_download_url") or "")
             if not name or not url:
                 continue
             low = name.lower()
             if not (low.endswith(".tar.gz") or low.endswith(".tgz") or low.endswith(".zip")):
                 continue
+            if "win" in low and "linux" not in low:
+                continue
+
+            base_name = _strip_archive_exts(name)
             score = 0
             if "linux" in low:
                 score += 40
-            elif "win" in low:
-                score -= 100
             if "amd64" in low or "x86_64" in low:
                 score += 20
-            is_compat = ("compatible" in low or "v1" in low)
-            if avx2_supported:
-                score += (-25 if is_compat else 25)
+            if low.endswith((".tar.gz", ".tgz")):
+                score += 5
+
+            if _PANEL_NAME_RE.search(base_name):
+                panel_assets.append((score, a))
+            elif _COMPAT_NAME_RE.search(base_name):
+                compat_assets.append((score, a))
             else:
-                score += (30 if is_compat else -25)
-            candidates.append((score, a))
-        if not candidates:
-            return None
-        candidates.sort(key=lambda x: x[0], reverse=True)
-        return candidates[0][1]
+                std_assets.append((score, a))
+
+        panel_assets.sort(key=lambda x: x[0], reverse=True)
+        compat_assets.sort(key=lambda x: x[0], reverse=True)
+        std_assets.sort(key=lambda x: x[0], reverse=True)
+
+        panel_asset = panel_assets[0][1] if panel_assets else None
+        if prefer_compatible:
+            full_asset = compat_assets[0][1] if compat_assets else None
+        else:
+            full_asset = std_assets[0][1] if std_assets else None
+        return full_asset, panel_asset
+
+    @classmethod
+    def _select_best_asset(cls, assets, avx2_supported):
+        full_asset, _panel_asset = cls.select_release_assets(assets, prefer_compatible=(not avx2_supported))
+        return full_asset
+
+    @classmethod
+    def can_use_local_panel_update(cls, panel_url, panel_sha, base_dir=BASE_DIR):
+        """Return True iff _panel update has a valid SHA-256 and local core + Zashboard are intact."""
+        if not panel_url or not _SHA256_RE.match(str(panel_sha or "").strip()):
+            return False
+        try:
+            bin_path = os.path.join(base_dir, "bin", "mihomo")
+            if not cls.is_valid_elf_binary(bin_path):
+                return False
+            zash_index = os.path.join(base_dir, "config", "Web", "Zash", "index.html")
+            if not os.path.isfile(zash_index):
+                return False
+            compat = check_core_cpu_compatibility(base_dir, force_refresh=False)
+            if compat and not compat.get("is_compatible", True):
+                return False
+            return True
+        except Exception:
+            return False
+
+    @staticmethod
+    def resolve_active_local_proxy_address(base_dir=BASE_DIR, timeout_sec=0.25):
+        """Dynamically probe active mixed-port (honoring overrides/ports.yaml) via 250ms TCP connect."""
+        try:
+            if not _is_core_process_alive(base_dir):
+                return ""
+            port = int(get_configured_proxy_port(base_dir))
+            if port <= 0 or port > 65535:
+                return ""
+            with socket.create_connection(("127.0.0.1", port), timeout=timeout_sec):
+                return f"http://127.0.0.1:{port}"
+        except Exception:
+            return ""
+
+    @staticmethod
+    def build_download_routes(download_url, expected_sha256, local_proxy_address=""):
+        """Order routes: LocalProxy -> Direct/SysProxy -> MirrorDirect -> MirrorProxy (mirror only w/ valid SHA-256)."""
+        routes = []
+        url = str(download_url or "").strip()
+        if not url:
+            return routes
+        parsed = urllib.parse.urlparse(url)
+        if parsed.hostname in ("127.0.0.1", "localhost", "::1"):
+            routes.append(DownloadRoute(url=url, label="本地直连 / Local Direct", proxy_address="", force_direct=True))
+            return routes
+
+        proxy = str(local_proxy_address or "").strip()
+        proxy_hp = ""
+        if proxy:
+            try:
+                up = urllib.parse.urlparse(proxy)
+                proxy_hp = f"{up.hostname}:{up.port}" if up.port else (up.hostname or proxy)
+            except Exception:
+                proxy_hp = proxy
+            routes.append(DownloadRoute(url=url, label=f"本地代理 / Proxy {proxy_hp}", proxy_address=proxy, force_direct=False))
+
+        routes.append(DownloadRoute(url=url, label="直连或系统代理 / Direct / SysProxy", proxy_address="", force_direct=False))
+
+        clean_sha = str(expected_sha256 or "").strip()
+        if _SHA256_RE.match(clean_sha) and "ghfast.top" not in url.lower():
+            mirror_url = "https://ghfast.top/" + url
+            routes.append(DownloadRoute(url=mirror_url, label="镜像直连 / Mirror Direct", proxy_address="", force_direct=True))
+            if proxy:
+                routes.append(DownloadRoute(url=mirror_url, label=f"镜像代理 / Mirror Proxy {proxy_hp}", proxy_address=proxy, force_direct=False))
+        return routes
+
+    @staticmethod
+    def should_trigger_slow_speed_switch(elapsed_sec, window_bytes_per_sec, total_read, total_bytes, has_more_routes):
+        """Trigger failover after 6s warmup if sliding speed < 80 KB/s, progress < 85%, and another route exists."""
+        if not has_more_routes:
+            return False
+        if float(elapsed_sec) < SLOW_SWITCH_WARMUP_SEC:
+            return False
+        if total_bytes > 0 and (float(total_read) / float(total_bytes)) >= SLOW_SWITCH_SKIP_RATIO:
+            return False
+        return float(window_bytes_per_sec) < SLOW_SWITCH_MIN_BYTES_PER_SEC
+
+    @classmethod
+    def replace_file_safely_with_rollback(cls, src_file, target_path, is_critical=False, _move_fn=None):
+        """Stage .new -> backup .old -> atomic os.replace -> rollback .old on any error.
+
+        Returns (ok, error_message).
+        """
+        if not src_file or not os.path.isfile(src_file):
+            return False, f"源文件不存在 / Source file missing: {src_file}"
+        if not target_path:
+            return False, "目标路径为空 / Target path is empty."
+
+        target_name = os.path.basename(target_path)
+        is_kernel_bin = (target_name == "mihomo")
+        if is_kernel_bin and not cls.is_valid_elf_binary(src_file):
+            return False, f"更新包中的内核文件无效或损坏 / Core binary invalid or corrupted: {src_file}"
+
+        try:
+            src_len = os.path.getsize(src_file)
+            src_hash = _compute_file_sha256(src_file)
+        except Exception as ex:
+            return False, f"读取源文件失败 / Failed to read source file: {ex}"
+
+        # Identical bytes already on disk -> skip touch cleanly (no .old created)
+        if os.path.isfile(target_path):
+            try:
+                if os.path.getsize(target_path) == src_len and _compute_file_sha256(target_path) == src_hash:
+                    return True, ""
+            except Exception:
+                pass
+
+        try:
+            parent = os.path.dirname(os.path.abspath(target_path))
+            os.makedirs(parent, exist_ok=True)
+        except Exception as ex:
+            return False, f"创建目录失败 / Failed to create directory: {ex}"
+
+        new_path = target_path + ".new"
+        old_path = target_path + ".old"
+        mover = _move_fn if _move_fn is not None else os.replace
+
+        # Step 1: stage copy to .new with retries
+        staged = False
+        last_ex = None
+        for attempt in range(5):
+            try:
+                if os.path.exists(new_path):
+                    os.remove(new_path)
+                shutil.copy2(src_file, new_path)
+                if os.path.getsize(new_path) != src_len or _compute_file_sha256(new_path) != src_hash:
+                    raise IOError("Staged file size/SHA-256 mismatch.")
+                staged = True
+                break
+            except Exception as ex:
+                last_ex = ex
+                if attempt < 4:
+                    time.sleep(0.15)
+        if not staged:
+            try:
+                if os.path.exists(new_path):
+                    os.remove(new_path)
+            except Exception:
+                pass
+            return False, f"暂存新文件失败 / Failed to stage file ({target_name}): {last_ex}"
+
+        # Step 2: move existing target to .old (with retries)
+        moved_old = False
+        if os.path.exists(target_path):
+            last_old_ex = None
+            for attempt in range(5):
+                try:
+                    if os.path.exists(old_path):
+                        os.remove(old_path)
+                    mover(target_path, old_path)
+                    moved_old = True
+                    break
+                except Exception as ex:
+                    last_old_ex = ex
+                    if attempt < 4:
+                        time.sleep(0.15)
+            if not moved_old:
+                try:
+                    if os.path.exists(new_path):
+                        os.remove(new_path)
+                except Exception:
+                    pass
+                return False, f"备份旧文件失败 / Failed to backup existing file ({target_name}): {last_old_ex}"
+
+        # Step 3: promote .new -> target, rolling back .old on ANY failure
+        promoted = False
+        last_promote_ex = None
+        for attempt in range(5):
+            try:
+                mover(new_path, target_path)
+                promoted = True
+                break
+            except Exception as ex:
+                last_promote_ex = ex
+                if attempt < 4:
+                    time.sleep(0.15)
+
+        if not promoted:
+            if moved_old and not os.path.exists(target_path) and os.path.exists(old_path):
+                try:
+                    os.replace(old_path, target_path)
+                except Exception as rb_ex:
+                    log_app_error(f"SelfUpdate.Rollback({target_name})", rb_ex)
+            try:
+                if os.path.exists(new_path):
+                    os.remove(new_path)
+            except Exception:
+                pass
+            return False, f"替换目标文件失败（已回滚） / Failed to replace file (rolled back) ({target_name}): {last_promote_ex}"
+
+        if moved_old and not is_critical:
+            try:
+                if os.path.exists(old_path):
+                    os.remove(old_path)
+            except Exception:
+                pass
+        return True, ""
 
     @staticmethod
     def _resolve_expected_sha256(target_asset, assets, proxy_port):
+        if not target_asset:
+            return ""
         digest = str(target_asset.get("digest") or "")
-        m = re.match(r'^sha256:([0-9a-fA-F]{64})$', digest.strip())
+        m = re.match(r"^sha256:([0-9a-fA-F]{64})$", digest.strip())
         if m:
             return m.group(1).lower()
-        tname = (target_asset.get("name") or "").lower()
+        tname = str(target_asset.get("name") or "").lower()
         for a in assets or []:
-            aname = (a.get("name") or "").lower()
-            aurl = a.get("browser_download_url") or ""
+            aname = str(a.get("name") or "").lower()
+            aurl = str(a.get("browser_download_url") or "")
             if not aurl:
                 continue
             if aname == tname + ".sha256" or aname in ("checksums.txt", "sha256sums.txt", "sha256sums"):
-                raw = _http_request_with_fallback(
-                    aurl,
-                    use_proxy_first=_is_core_process_alive(),
-                    proxy_port=proxy_port,
-                    headers={"Accept": "text/plain"},
-                    timeout=10,
-                ).decode("utf-8", errors="ignore")
+                try:
+                    raw = _http_request_with_fallback(
+                        aurl,
+                        use_proxy_first=_is_core_process_alive(),
+                        proxy_port=proxy_port,
+                        headers={"Accept": "text/plain"},
+                        timeout=10,
+                    ).decode("utf-8", errors="ignore")
+                except Exception:
+                    continue
                 for line in raw.splitlines():
-                    hm = re.search(r'\b([0-9a-fA-F]{64})\b', line)
+                    hm = re.search(r"\b([0-9a-fA-F]{64})\b", line)
                     if hm and (aname == tname + ".sha256" or tname in line.lower()):
                         return hm.group(1).lower()
         return ""
@@ -152,21 +466,144 @@ class UpdateService:
         else:
             raise ValueError("Unsupported package format (expected .tar.gz or .zip)")
 
-    @staticmethod
-    def _migrate_and_apply_files(extract_root, base_dir, set_progress):
+    @classmethod
+    def _download_archive_with_routes(cls, routes, archive_path, expected_sha256, cancel_event=None, set_progress=None, opener_factory=None):
+        """Download across ordered routes with sliding-window slow-speed failover, cancel support, and Fail-Closed SHA-256."""
+        clean_sha = str(expected_sha256 or "").strip().lower()
+        if not _SHA256_RE.match(clean_sha):
+            raise RuntimeError("安全校验失败：官方发布未提供有效的 64 位 SHA-256 哈希，已中止更新！\nSecurity Check Failed: Missing valid SHA-256 digest! Update aborted.")
+
+        if not routes:
+            raise RuntimeError("No download routes available")
+
+        os.makedirs(os.path.dirname(os.path.abspath(archive_path)), exist_ok=True)
+        ctx = _make_tls12_context()
+        last_ex = None
+
+        for idx, route in enumerate(routes):
+            if cancel_event is not None and cancel_event.is_set():
+                raise RuntimeError("更新已取消 / Update canceled by user.")
+            has_more = idx < (len(routes) - 1)
+            switched_slow = False
+            try:
+                if opener_factory is not None:
+                    opener = opener_factory(route, ctx)
+                else:
+                    proxies = {} if (route.force_direct or not route.proxy_address) else {"http": route.proxy_address, "https": route.proxy_address}
+                    opener = urllib.request.build_opener(
+                        urllib.request.ProxyHandler(proxies),
+                        urllib.request.HTTPSHandler(context=ctx),
+                    )
+                req = urllib.request.Request(route.url, headers={"User-Agent": f"Dekisugi/{APP_VERSION}"})
+                sha256 = hashlib.sha256()
+                total_bytes = 0
+                read_bytes = 0
+                t_start = time.monotonic()
+                win_start = t_start
+                win_bytes = 0
+                last_ui = 0.0
+
+                with opener.open(req, timeout=20) as resp:
+                    try:
+                        total_bytes = int(resp.headers.get("Content-Length") or "0")
+                    except Exception:
+                        total_bytes = 0
+                    with open(archive_path, "wb") as wf:
+                        while True:
+                            if cancel_event is not None and cancel_event.is_set():
+                                raise RuntimeError("更新已取消 / Update canceled by user.")
+                            chunk = resp.read(65536)
+                            if not chunk:
+                                break
+                            wf.write(chunk)
+                            sha256.update(chunk)
+                            n = len(chunk)
+                            read_bytes += n
+                            win_bytes += n
+                            now = time.monotonic()
+                            elapsed = now - t_start
+                            win_elapsed = now - win_start
+                            if win_elapsed >= 1.0:
+                                win_speed = win_bytes / win_elapsed
+                                if cls.should_trigger_slow_speed_switch(elapsed, win_speed, read_bytes, total_bytes, has_more):
+                                    switched_slow = True
+                                    last_ex = RuntimeError(f"Low download speed ({_format_speed(win_speed)}) on {route.label}")
+                                    break
+                                if set_progress and (now - last_ui) >= 0.25:
+                                    pct = 5 + int((read_bytes / total_bytes) * 58) if total_bytes > 0 else 25
+                                    dl_txt = (
+                                        f"{read_bytes / (1024*1024):.1f} MB / {total_bytes / (1024*1024):.1f} MB"
+                                        if total_bytes > 0 else f"{read_bytes / (1024*1024):.1f} MB"
+                                    )
+                                    set_progress(pct, f"正在下载... / Downloading... ({_format_speed(win_speed)})", f"{route.label}\n{dl_txt}")
+                                    last_ui = now
+                                win_start = now
+                                win_bytes = 0
+                            elif set_progress and total_bytes > 0 and (now - last_ui) >= 0.25:
+                                cur_speed = read_bytes / max(0.05, elapsed)
+                                pct = 5 + int((read_bytes / total_bytes) * 58)
+                                set_progress(pct, f"正在下载... / Downloading... ({_format_speed(cur_speed)})", f"{route.label}\n{read_bytes / (1024*1024):.1f} MB / {total_bytes / (1024*1024):.1f} MB")
+                                last_ui = now
+
+                if switched_slow:
+                    try:
+                        os.remove(archive_path)
+                    except Exception:
+                        pass
+                    if set_progress:
+                        set_progress(5, "线路较慢，正在切换备用通道... / Switching route...", str(last_ex))
+                    continue
+
+                actual_sha = sha256.hexdigest().lower()
+                if actual_sha != clean_sha:
+                    try:
+                        os.remove(archive_path)
+                    except Exception:
+                        pass
+                    raise RuntimeError(
+                        "安全校验失败：下载包 SHA-256 哈希值与官方发布不一致，已中止更新！\n"
+                        "Security Check Failed: SHA-256 hash mismatch! Update aborted."
+                    )
+                return actual_sha, route.label
+            except Exception as ex:
+                last_ex = ex
+                try:
+                    if os.path.exists(archive_path):
+                        os.remove(archive_path)
+                except Exception:
+                    pass
+                msg = str(ex)
+                if "SHA-256" in msg or "取消" in msg or "canceled" in msg.lower():
+                    raise
+                if isinstance(ex, urllib.error.HTTPError) and ex.code in (403, 404) and not has_more:
+                    raise
+        raise last_ex or RuntimeError("All download routes failed")
+
+    @classmethod
+    def _migrate_and_apply_files(cls, extract_root, base_dir, set_progress, panel_only=False):
         src_root = extract_root
         entries = [e for e in os.listdir(src_root) if e not in ("__MACOSX",)]
         if len(entries) == 1 and os.path.isdir(os.path.join(src_root, entries[0])):
             src_root = os.path.join(src_root, entries[0])
 
-        set_progress(92, "正在迁移用户订阅与设置... / Migrating settings...", "正在保留订阅地址、TUN 状态与节点记忆...\nPreserving subscription URLs, TUN mode, and cache.db...")
         cfg_dir = os.path.join(base_dir, "config")
         old_cfg_path = os.path.join(cfg_dir, "config.yaml")
+        old_default_path = os.path.join(cfg_dir, "default.yaml")
         new_default_src = os.path.join(src_root, "config", "default.yaml")
         new_cfg_src = os.path.join(src_root, "config", "config.yaml")
         template_src = new_default_src if os.path.exists(new_default_src) else new_cfg_src
 
-        if os.path.exists(old_cfg_path) and template_src and os.path.exists(template_src):
+        # In panel_only mode, skip touching config.yaml if default.yaml template is unchanged
+        skip_config_migration = False
+        if panel_only and os.path.isfile(old_default_path) and os.path.isfile(new_default_src):
+            try:
+                if _compute_file_sha256(old_default_path) == _compute_file_sha256(new_default_src):
+                    skip_config_migration = True
+            except Exception:
+                pass
+
+        if not skip_config_migration and os.path.exists(old_cfg_path) and template_src and os.path.exists(template_src):
+            set_progress(92, "正在迁移用户订阅与设置... / Migrating settings...", "正在保留订阅地址、TUN 状态与节点记忆...\nPreserving subscription URLs, TUN mode, and overrides...")
             shutil.copy2(old_cfg_path, old_cfg_path + ".bak")
             with open(old_cfg_path, "r", encoding="utf-8") as f:
                 old_raw = f.read()
@@ -174,66 +611,85 @@ class UpdateService:
             saved_secret = extract_secret_from_yaml(old_raw)
             saved_controller = extract_external_controller_from_yaml(old_raw)
             saved_tun = is_tun_enabled_in_yaml(old_raw)
-            m_mode = re.search(r'(?im)^mode:\s*([^\s#]+)', old_raw)
+            m_mode = re.search(r"(?im)^mode:\s*([^\s#]+)", old_raw)
             saved_mode = m_mode.group(1).strip() if m_mode else "rule"
 
             with open(template_src, "r", encoding="utf-8") as tf:
                 merged = tf.read().replace("\r\n", "\n")
             merged = apply_subscription_slots_state(merged, saved_urls[0], saved_urls[1], saved_urls[2])
             merged = update_yaml_tun_enable(merged, saved_tun)
-            merged = re.sub(r'(?im)^mode:\s*[^\s#]+', f"mode: {saved_mode}", merged, count=1)
+            merged = re.sub(r"(?im)^mode:\s*[^\s#]+", f"mode: {saved_mode}", merged, count=1)
             if saved_secret:
                 merged = update_yaml_secret(merged, saved_secret)
             if saved_controller:
                 merged = update_yaml_external_controller(merged, saved_controller)
 
-            # Non-empty guard: never overwrite user config if any previously non-empty URL went missing
             check_urls = extract_subscription_urls(merged)
             for idx in range(3):
                 if saved_urls[idx] and check_urls[idx] != saved_urls[idx]:
                     raise RuntimeError("Aborting migration: non-empty subscription URL verification failed!")
             os.makedirs(cfg_dir, exist_ok=True)
-            with open(old_cfg_path, "w", encoding="utf-8", newline="\n") as wf:
+            tmp_cfg = f"{old_cfg_path}.{os.getpid()}.tmp"
+            with open(tmp_cfg, "w", encoding="utf-8", newline="\n") as wf:
                 wf.write(merged)
+            os.replace(tmp_cfg, old_cfg_path)
 
-        set_progress(96, "正在更新核心与静态组件... / Updating components...", "正在替换脚本、规则集与 WebUI（保留 cache.db / original.yaml / settings.json）...\nUpdating files while preserving user data...")
+        set_progress(96, "正在更新组件... / Updating components...", "正在执行原子替换并保护用户配置与 overrides/...\nAtomically replacing files while preserving user configs & overrides/...")
         protected_rel = {
             os.path.normpath("config/config.yaml"),
             os.path.normpath("config/original.yaml"),
+            os.path.normpath("config/runtime.yaml"),
             os.path.normpath("config/settings.json"),
+            os.path.normpath("config/settings.xml"),
+            os.path.normpath("config/override.yaml"),
+            os.path.normpath("config/proxy_backup.json"),
             os.path.normpath("config/cache.db"),
         }
         protected_prefixes = (
+            os.path.normpath("config/overrides") + os.sep,
             os.path.normpath("config/proxies") + os.sep,
             os.path.normpath("config/log") + os.sep,
+            os.path.normpath("config/cache") + os.sep,
         )
+        panel_skip_rel = {
+            os.path.normpath("bin/mihomo"),
+            os.path.normpath("config/geoip.metadb"),
+            os.path.normpath("config/GeoSite.dat"),
+        }
+        panel_skip_prefixes = (
+            os.path.normpath("config/Web/Zash") + os.sep,
+        )
+
         for root, _dirs, files in os.walk(src_root):
             for fname in files:
                 src_f = os.path.join(root, fname)
                 rel = os.path.normpath(os.path.relpath(src_f, src_root))
                 if rel in protected_rel or rel.startswith(protected_prefixes):
                     continue
+                if panel_only and (rel in panel_skip_rel or rel.startswith(panel_skip_prefixes)):
+                    continue
                 dst_f = os.path.join(base_dir, rel)
-                os.makedirs(os.path.dirname(dst_f), exist_ok=True)
-                if os.path.exists(dst_f):
+                is_critical = (rel == os.path.normpath("bin/mihomo") or rel == "dekisugi.py")
+                ok, err = cls.replace_file_safely_with_rollback(src_f, dst_f, is_critical=is_critical)
+                if not ok:
+                    raise RuntimeError(err)
+                if rel.endswith((".py", ".sh", ".desktop")) or rel.startswith("bin" + os.sep):
                     try:
-                        os.replace(dst_f, dst_f + ".old")
+                        os.chmod(dst_f, 0o755)
                     except Exception:
                         pass
-                shutil.copy2(src_f, dst_f)
-                if rel.endswith((".py", ".sh", ".desktop")) or rel.startswith("bin" + os.sep):
-                    os.chmod(dst_f, 0o755)
 
     @classmethod
     def check_for_updates(cls, win):
         win._toast("⏳ Checking for updates...")
+
         def worker():
             try:
                 api_url = cls.get_update_api_url()
                 pport = get_configured_proxy_port(win.base_dir)
                 raw = _http_request_with_fallback(
                     api_url,
-                    use_proxy_first=_is_core_process_alive(),
+                    use_proxy_first=_is_core_process_alive(win.base_dir),
                     proxy_port=pport,
                     headers={"Accept": "application/vnd.github+json", "User-Agent": f"Dekisugi/{APP_VERSION}"},
                     timeout=10,
@@ -254,10 +710,11 @@ class UpdateService:
                     GLib.idle_add(_up_to_date)
                     return
 
-                avx2 = not cls.should_prefer_compatible_package(win.base_dir)
+                prefer_compat = cls.should_prefer_compatible_package(win.base_dir)
+                avx2 = not prefer_compat
                 assets = release.get("assets") or []
-                asset = cls._select_best_asset(assets, avx2)
-                if not asset:
+                full_asset, panel_asset = cls.select_release_assets(assets, prefer_compatible=prefer_compat)
+                if not full_asset and not panel_asset:
                     def _no_asset():
                         CenterMsgBox.show_warning(
                             win,
@@ -268,22 +725,62 @@ class UpdateService:
                     GLib.idle_add(_no_asset)
                     return
 
-                dl_url = asset.get("browser_download_url", "")
-                expected_sha = cls._resolve_expected_sha256(asset, assets, pport)
-                GLib.idle_add(lambda: cls._show_changelog_dialog(win, remote_ver, notes, dl_url, expected_sha, asset.get("name", ""), avx2) or False)
+                full_url = full_asset.get("browser_download_url", "") if full_asset else ""
+                full_sha = cls._resolve_expected_sha256(full_asset, assets, pport) if full_asset else ""
+                full_name = full_asset.get("name", "") if full_asset else ""
+
+                panel_url = panel_asset.get("browser_download_url", "") if panel_asset else ""
+                panel_sha = cls._resolve_expected_sha256(panel_asset, assets, pport) if panel_asset else ""
+                panel_name = panel_asset.get("name", "") if panel_asset else ""
+                can_panel = cls.can_use_local_panel_update(panel_url, panel_sha, win.base_dir)
+
+                GLib.idle_add(
+                    lambda: cls._show_changelog_dialog(
+                        win,
+                        remote_ver,
+                        notes,
+                        full_url,
+                        full_sha,
+                        full_name,
+                        avx2,
+                        panel_url=panel_url,
+                        panel_sha=panel_sha,
+                        panel_name=panel_name,
+                        can_panel=can_panel,
+                    ) or False
+                )
             except Exception as ex:
                 log_app_error("UpdateService.check_for_updates", ex)
                 err_msg = format_http_error(ex)
-                GLib.idle_add(lambda: CenterMsgBox.show_error(win, f"检查更新失败：\nFailed to check for updates:\n\n{err_msg}", title="检查更新失败 / Update Check Failed") and False)
+                GLib.idle_add(
+                    lambda: CenterMsgBox.show_error(
+                        win,
+                        f"检查更新失败：\nFailed to check for updates:\n\n{err_msg}",
+                        title="检查更新失败 / Update Check Failed",
+                    ) and False
+                )
 
         threading.Thread(target=worker, daemon=True).start()
 
     @classmethod
-    def _show_changelog_dialog(cls, win, remote_ver, notes, dl_url, expected_sha, asset_name, avx2):
-        dlg = Gtk.Dialog(title=f"发现新版本 / New Version {remote_ver}", flags=0)
+    def _show_changelog_dialog(
+        cls,
+        win,
+        remote_ver,
+        notes,
+        dl_url,
+        expected_sha,
+        asset_name,
+        avx2,
+        panel_url="",
+        panel_sha="",
+        panel_name="",
+        can_panel=False,
+    ):
+        dlg = Gtk.Dialog(title=f"发现新版本 / New Version {remote_ver}", modal=True)
         dlg.get_style_context().add_class("msgbox-dialog")
         attach_dialog_to_parent(dlg, win)
-        dlg.set_default_size(480, 340)
+        dlg.set_default_size(500, 380 if can_panel else 340)
 
         ca = dlg.get_content_area()
         ca.set_spacing(10)
@@ -299,13 +796,31 @@ class UpdateService:
         l1 = Gtk.Label(label=f"发现新版本 {remote_ver} (当前 {APP_VERSION}) / New Version {remote_ver}")
         l1.get_style_context().add_class("msgbox-body-title")
         l1.set_xalign(0.0)
-        l2 = Gtk.Label(label=f"目标架构 / Target Package: {arch_tag} · {asset_name}")
+        l2 = Gtk.Label(label=f"目标架构 / Target Package: {arch_tag} · {panel_name if can_panel else asset_name}")
         l2.get_style_context().add_class("msgbox-body-desc")
         l2.set_xalign(0.0)
         hdr.pack_start(l1, False, False, 0)
         hdr.pack_start(l2, False, False, 0)
         top.pack_start(hdr, True, True, 0)
         ca.pack_start(top, False, False, 0)
+
+        mode_var = {"mode": UpdateInstallMode.PANEL_ONLY if can_panel else UpdateInstallMode.FULL_BUNDLE}
+        if can_panel:
+            opt_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            opt_box.set_margin_start(20); opt_box.set_margin_end(20)
+            rb_panel = Gtk.RadioButton.new_with_label(
+                None, f"仅更新面板（不断网，推荐） / Panel Only ({panel_name})"
+            )
+            rb_panel.set_active(True)
+            rb_panel.connect("toggled", lambda b: mode_var.__setitem__("mode", UpdateInstallMode.PANEL_ONLY) if b.get_active() else None)
+            opt_box.pack_start(rb_panel, False, False, 0)
+            if dl_url:
+                rb_full = Gtk.RadioButton.new_with_label_from_widget(
+                    rb_panel, f"完整更新（含内核与 Geo 数据） / Full Bundle ({asset_name})"
+                )
+                rb_full.connect("toggled", lambda b: mode_var.__setitem__("mode", UpdateInstallMode.FULL_BUNDLE) if b.get_active() else None)
+                opt_box.pack_start(rb_full, False, False, 0)
+            ca.pack_start(opt_box, False, False, 0)
 
         sw = Gtk.ScrolledWindow()
         sw.set_margin_start(20); sw.set_margin_end(20)
@@ -320,16 +835,17 @@ class UpdateService:
         footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         footer.get_style_context().add_class("msgbox-footer")
         footer.set_margin_start(20); footer.set_margin_end(20); footer.set_margin_top(6); footer.set_margin_bottom(12)
-        spacer = Gtk.Box()
-        footer.pack_start(spacer, True, True, 0)
+        footer.pack_start(Gtk.Box(), True, True, 0)
 
         choice = {"run": False}
         btn_later = _make_bilingual_dialog_btn("稍后", "Remind later", "msgbox-btn-cancel", 136, "appointment-soon-symbolic")
         btn_later.connect("clicked", lambda _: dlg.response(Gtk.ResponseType.CANCEL))
         btn_now = _make_bilingual_dialog_btn("立即更新", "Update & Restart", "msgbox-btn-keep", 158, "software-update-available-symbolic")
+
         def _accept(_b):
             choice["run"] = True
             dlg.response(Gtk.ResponseType.OK)
+
         btn_now.connect("clicked", _accept)
         footer.pack_start(btn_later, False, False, 0)
         footer.pack_start(btn_now, False, False, 0)
@@ -345,23 +861,30 @@ class UpdateService:
 
         if hasattr(win, "btn_nav_update") and win.btn_nav_update:
             win.btn_nav_update.set_red_dot(False)
-        cls._run_progress_update(win, dl_url, expected_sha, asset_name)
+
+        use_panel = (mode_var["mode"] == UpdateInstallMode.PANEL_ONLY) and can_panel
+        if use_panel:
+            cls._run_progress_update(win, panel_url, panel_sha, panel_name, panel_only=True)
+        else:
+            cls._run_progress_update(win, dl_url, expected_sha, asset_name, panel_only=False)
         return False
 
     @classmethod
-    def _run_progress_update(cls, win, dl_url, expected_sha, asset_name):
-        dlg = Gtk.Dialog(title="正在更新 / Updating Dekisugi", flags=0)
+    def _run_progress_update(cls, win, dl_url, expected_sha, asset_name, panel_only=False):
+        dlg = Gtk.Dialog(title="正在更新 / Updating Dekisugi", modal=True)
         dlg.get_style_context().add_class("msgbox-dialog")
         attach_dialog_to_parent(dlg, win)
-        dlg.set_default_size(440, 175)
+        dlg.set_default_size(460, 195)
         dlg.set_deletable(False)
+
+        cancel_event = threading.Event()
 
         ca = dlg.get_content_area()
         ca.set_spacing(10)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        box.set_margin_start(22); box.set_margin_end(22); box.set_margin_top(18); box.set_margin_bottom(18)
+        box.set_margin_start(22); box.set_margin_end(22); box.set_margin_top(18); box.set_margin_bottom(14)
 
-        lbl_stage = Gtk.Label(label="正在连接更新服务器... / Connecting to server...")
+        lbl_stage = Gtk.Label(label="正在探测最佳下载通道... / Probing download route...")
         lbl_stage.get_style_context().add_class("msgbox-body-title")
         lbl_stage.set_xalign(0.0)
         box.pack_start(lbl_stage, False, False, 0)
@@ -376,6 +899,20 @@ class UpdateService:
         lbl_sub.set_xalign(0.0)
         lbl_sub.set_line_wrap(True)
         box.pack_start(lbl_sub, False, False, 0)
+
+        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        btn_row.pack_start(Gtk.Box(), True, True, 0)
+        btn_cancel = _make_bilingual_dialog_btn("取消", "Cancel", "btn-danger", 96, "window-close-symbolic")
+
+        def _on_cancel(_b):
+            cancel_event.set()
+            btn_cancel.set_sensitive(False)
+            lbl_stage.set_text("正在取消更新... / Canceling...")
+
+        btn_cancel.connect("clicked", _on_cancel)
+        btn_row.pack_end(btn_cancel, False, False, 0)
+        box.pack_start(btn_row, False, False, 0)
+
         ca.pack_start(box, True, True, 0)
         dlg.show_all()
 
@@ -395,86 +932,72 @@ class UpdateService:
                 if os.path.exists(temp_root):
                     shutil.rmtree(temp_root, ignore_errors=True)
                 os.makedirs(temp_root, exist_ok=True)
-                set_progress(4, "正在下载最新更新包... / Downloading update package...", "正在建立安全 TLS 连接...\nEstablishing TLS connection...")
 
-                pport = get_configured_proxy_port(win.base_dir)
-                proxy_url = f"http://127.0.0.1:{pport}"
-                strategies = ([{"http": proxy_url, "https": proxy_url}, {}] if _is_core_process_alive() else [{}, {"http": proxy_url, "https": proxy_url}])
-                ctx = ssl.create_default_context()
-                downloaded = False
-                last_ex = None
-                for proxies in strategies:
-                    try:
-                        opener = urllib.request.build_opener(urllib.request.ProxyHandler(proxies), urllib.request.HTTPSHandler(context=ctx))
-                        req = urllib.request.Request(dl_url, headers={"User-Agent": f"Dekisugi/{APP_VERSION}"})
-                        sha256 = hashlib.sha256()
-                        total_bytes = 0
-                        with opener.open(req, timeout=30) as resp:
-                            try:
-                                total_bytes = int(resp.headers.get("Content-Length") or "0")
-                            except Exception:
-                                total_bytes = 0
-                            read_bytes = 0
-                            with open(archive_path, "wb") as wf:
-                                while True:
-                                    chunk = resp.read(65536)
-                                    if not chunk:
-                                        break
-                                    wf.write(chunk)
-                                    sha256.update(chunk)
-                                    read_bytes += len(chunk)
-                                    if total_bytes > 0:
-                                        pct = 5 + int((read_bytes / total_bytes) * 58)
-                                        set_progress(pct, "正在下载最新更新包... / Downloading...", f"已下载 / Downloaded: {read_bytes / (1024*1024):.1f} MB / {total_bytes / (1024*1024):.1f} MB")
-                        actual_sha = sha256.hexdigest().lower()
-                        downloaded = True
-                        break
-                    except Exception as ex:
-                        last_ex = ex
-                if not downloaded:
-                    raise last_ex or RuntimeError("Download failed")
+                local_proxy = cls.resolve_active_local_proxy_address(win.base_dir, timeout_sec=0.25)
+                routes = cls.build_download_routes(dl_url, expected_sha, local_proxy)
+                set_progress(4, "正在下载更新包... / Downloading...", routes[0].label if routes else "")
 
-                set_progress(64, "正在校验更新包完整性... / Verifying integrity...", "正在核对 SHA-256 校验和...\nChecking SHA-256 checksum...")
-                if not expected_sha:
-                    try:
-                        os.remove(archive_path)
-                    except Exception:
-                        pass
-                    raise RuntimeError("安全校验失败：官方发布未提供 SHA-256 哈希，已中止更新！\nSecurity Check Failed: Missing SHA-256 digest! Update aborted.")
-                if actual_sha != expected_sha.lower():
-                    try:
-                        os.remove(archive_path)
-                    except Exception:
-                        pass
-                    raise RuntimeError("安全校验失败：下载包 SHA-256 哈希值与官方发布不一致，已中止更新！\nSecurity Check Failed: SHA-256 hash mismatch! Update aborted.")
+                cls._download_archive_with_routes(
+                    routes, archive_path, expected_sha, cancel_event=cancel_event, set_progress=set_progress
+                )
+                GLib.idle_add(lambda: (btn_cancel.set_sensitive(False) or False))
 
-                set_progress(70, "正在停止核心进程... / Stopping core engine...", "正在释放端口与 TUN 设备并恢复系统代理...\nReleasing ports, TUN device, and system proxy...")
-                was_running = _is_core_process_alive()
-                if was_running:
-                    graceful_stop_core(skip_delayed_dns_flush=True, stop_systemd_service=True)
+                was_running = _is_core_process_alive(win.base_dir)
+                if not panel_only and was_running:
+                    set_progress(70, "正在停止核心进程... / Stopping core engine...", "正在释放端口与 TUN 设备并恢复系统代理...\nReleasing ports, TUN device, and system proxy...")
+                    graceful_stop_core(skip_delayed_dns_flush=True, stop_systemd_service=True, base_dir=win.base_dir)
+                elif panel_only:
+                    set_progress(70, "轻量面板更新（不断网）... / Applying panel update...", "保持核心进程运行...\nKeeping core running...")
 
-                set_progress(82, "正在解压更新包... / Extracting update package...", "正在校验路径并解压核心组件...\nVerifying archive paths and extracting...")
+                set_progress(82, "正在解压更新包... / Extracting update package...", "正在校验路径并解压组件...\nVerifying archive paths and extracting...")
                 cls._safe_extract_archive(archive_path, extract_root)
-                cls._migrate_and_apply_files(extract_root, win.base_dir, set_progress)
-                set_progress(100, "更新完成，正在重启... / Update complete!", "全部就绪，即将自动重启应用...\nAll set, restarting application now...")
-                time.sleep(0.4)
+                cls._migrate_and_apply_files(extract_root, win.base_dir, set_progress, panel_only=panel_only)
+                set_progress(100, "更新完成，正在重启... / Update complete!", "全部就绪，即将自动重启面板...\nAll set, restarting application now...")
+                time.sleep(0.3)
 
                 def _restart_app():
                     dlg.destroy()
-                    if was_running:
+                    if not panel_only and was_running:
                         try:
                             run_user_systemctl(["start", "dekisugi-core"], check=False)
                         except Exception:
                             pass
-                    os.execv(sys.executable, [sys.executable] + sys.argv)
+                    # Shell-free restart passing --restart-wait <pid> BEFORE single-instance lock acquisition
+                    clean_args = []
+                    skip_next = False
+                    for tok in sys.argv[1:]:
+                        if skip_next:
+                            skip_next = False
+                            continue
+                        if tok in ("--restart-wait", "-RestartWait"):
+                            skip_next = True
+                            continue
+                        if tok.startswith("--restart-wait="):
+                            continue
+                        clean_args.append(tok)
+                    cmd = [sys.executable, MAIN_SCRIPT, "--restart-wait", str(os.getpid())] + clean_args
+                    subprocess.Popen(cmd, cwd=win.base_dir, shell=False, close_fds=True, start_new_session=True)
+                    app = win.get_application() if hasattr(win, "get_application") else None
+                    if app is not None:
+                        app.quit()
+                    else:
+                        win.destroy()
+                    return False
+
                 GLib.idle_add(_restart_app)
             except Exception as ex:
+                if cancel_event.is_set():
+                    GLib.idle_add(lambda: (dlg.destroy() or False))
+                    GLib.idle_add(lambda: (win._toast("已取消更新 / Update canceled", allow_system_notify=False) or False))
+                    return
                 log_app_error("UpdateService._run_progress_update", ex)
                 err_msg = format_http_error(ex)
+
                 def _fail():
                     dlg.destroy()
                     CenterMsgBox.show_error(win, f"更新失败 / Update Failed:\n\n{err_msg}", title="更新失败 / Update Failed")
                     return False
+
                 GLib.idle_add(_fail)
 
         threading.Thread(target=worker, daemon=True).start()

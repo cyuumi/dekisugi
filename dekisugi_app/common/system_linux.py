@@ -1,5 +1,6 @@
 """Dekisugi module: common/system_linux.py."""
 
+import ctypes
 import json
 import os
 import re
@@ -8,9 +9,411 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 
 from dekisugi_app.common.constants import BASE_DIR, GSETTINGS_IGNORE_HOSTS, NO_PROXY_CSV, STOP_SH, _clean_subprocess_env, log_app_error
+
+_STD_TOOL_DIRS = ("/usr/bin", "/bin", "/usr/sbin", "/sbin", "/usr/local/bin")
+_PROXY_BACKUP_LOCK = threading.Lock()
+
+
+def resolve_system_tool(name):
+    """Resolve a system command to an absolute path in standard directories first."""
+    if not name:
+        return ""
+    if os.path.isabs(name):
+        return name if (os.path.isfile(name) and os.access(name, os.X_OK)) else ""
+    for d in _STD_TOOL_DIRS:
+        candidate = os.path.join(d, name)
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    found = shutil.which(name)
+    return os.path.abspath(found) if found else ""
+
+
+def run_system_command_capture(argv, timeout=8.0, env=None, cwd=None):
+    """Run argv without shell, draining stdout/stderr concurrently to avoid pipe deadlocks.
+
+    Returns (completed_ok, stdout_str, stderr_str, returncode).
+    """
+    if not argv:
+        return False, "", "Empty command", -1
+    cmd = list(argv)
+    resolved = resolve_system_tool(cmd[0])
+    if not resolved:
+        return False, "", f"Command not found: {cmd[0]}", 127
+    cmd[0] = resolved
+    eff_env = env if env is not None else _clean_subprocess_env()
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=eff_env,
+            cwd=cwd,
+            close_fds=True,
+            text=True,
+            errors="replace",
+        )
+    except Exception as ex:
+        return False, "", str(ex), -1
+
+    try:
+        out_s, err_s = proc.communicate(timeout=timeout)
+        return True, out_s or "", err_s or "", int(proc.returncode if proc.returncode is not None else -1)
+    except subprocess.TimeoutExpired:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+        try:
+            out_s, err_s = proc.communicate(timeout=1.5)
+        except Exception:
+            out_s, err_s = "", ""
+        return False, out_s or "", err_s or "", -1
+    except Exception as ex:
+        try:
+            proc.kill()
+            proc.communicate(timeout=1.0)
+        except Exception:
+            pass
+        return False, "", str(ex), -1
+
+
+def start_process_with_log_fd(argv, log_path, cwd=None, env=None, detach_pgrp=False, set_pdeathsig=False):
+    """Launch argv with close_fds=True and pass_fds=(log_fd,) so unrelated host FDs never leak."""
+    os.makedirs(os.path.dirname(os.path.abspath(log_path)), exist_ok=True)
+    log_fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+
+    def _preexec():
+        if detach_pgrp:
+            os.setpgrp()
+        if set_pdeathsig:
+            try:
+                libc = ctypes.CDLL("libc.so.6")
+                libc.prctl(1, signal.SIGTERM, 0, 0, 0)  # PR_SET_PDEATHSIG = 1
+            except Exception:
+                pass
+
+    preexec = _preexec if (detach_pgrp or set_pdeathsig) else None
+    try:
+        return subprocess.Popen(
+            list(argv),
+            stdin=subprocess.DEVNULL,
+            stdout=log_fd,
+            stderr=log_fd,
+            cwd=cwd,
+            env=env,
+            close_fds=True,
+            pass_fds=(log_fd,),
+            preexec_fn=preexec,
+        )
+    finally:
+        try:
+            os.close(log_fd)
+        except OSError:
+            pass
+
+
+def terminate_process_with_confirm(pid_or_proc, grace_sec=1.5, kill_sec=1.0):
+    """Terminate a Popen object or numeric PID (SIGTERM -> wait -> SIGKILL -> wait) and confirm exit."""
+    is_popen = hasattr(pid_or_proc, "poll") and hasattr(pid_or_proc, "terminate")
+    if is_popen:
+        proc = pid_or_proc
+        if proc.poll() is not None:
+            return True
+        try:
+            proc.terminate()
+        except ProcessLookupError:
+            return True
+        except Exception:
+            pass
+        try:
+            proc.wait(timeout=max(0.05, float(grace_sec)))
+            return proc.poll() is not None
+        except subprocess.TimeoutExpired:
+            pass
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            return True
+        except Exception:
+            pass
+        try:
+            proc.wait(timeout=max(0.05, float(kill_sec)))
+        except subprocess.TimeoutExpired:
+            return False
+        return proc.poll() is not None
+
+    try:
+        pid = int(pid_or_proc)
+    except (TypeError, ValueError):
+        return True
+    if pid <= 0:
+        return True
+    if not _is_proc_alive_and_not_zombie(pid):
+        return True
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+
+    deadline = time.monotonic() + max(0.05, float(grace_sec))
+    while time.monotonic() < deadline:
+        if not _is_proc_alive_and_not_zombie(pid):
+            return True
+        time.sleep(0.04)
+
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+
+    deadline2 = time.monotonic() + max(0.05, float(kill_sec))
+    while time.monotonic() < deadline2:
+        if not _is_proc_alive_and_not_zombie(pid):
+            return True
+        time.sleep(0.04)
+    return not _is_proc_alive_and_not_zombie(pid)
+
+
+def handle_restart_wait_arg(argv, timeout_sec=8.0):
+    """Wait for a parent PID passed via --restart-wait / -RestartWait before acquiring single-instance lock."""
+    args = list(argv or ())
+    target_pid = None
+    for idx, tok in enumerate(args):
+        if tok in ("--restart-wait", "-RestartWait") and idx + 1 < len(args):
+            try:
+                target_pid = int(str(args[idx + 1]).strip())
+            except ValueError:
+                return False
+            break
+        if tok.startswith("--restart-wait="):
+            try:
+                target_pid = int(tok.split("=", 1)[1].strip())
+            except ValueError:
+                return False
+            break
+    if target_pid is None or target_pid <= 0 or target_pid == os.getpid():
+        return False
+    deadline = time.monotonic() + max(0.1, float(timeout_sec))
+    while time.monotonic() < deadline and _is_proc_alive_and_not_zombie(target_pid):
+        time.sleep(0.05)
+    return not _is_proc_alive_and_not_zombie(target_pid)
+
+
+def is_loopback_proxy_host(host_or_url):
+    """Return True if host/URL/KDE proxy spec points to loopback or empty/wildcard local host."""
+    raw = str(host_or_url or "").strip().strip("'\"")
+    if not raw:
+        return True
+    # KDE kioslaverc stores values like "http://127.0.0.1 7890"
+    if " " in raw:
+        raw = raw.split(" ", 1)[0].strip()
+    if "://" in raw:
+        try:
+            m = re.match(r"^[a-zA-Z0-9+.-]+://([^/:?#]+|\[[^\]]+\])", raw)
+            host = (m.group(1) if m else raw).lower().strip("[]")
+        except Exception:
+            host = raw.lower().strip("[]")
+    elif raw.startswith("["):
+        end_b = raw.find("]")
+        host = (raw[1:end_b] if end_b > 0 else raw.strip("[]")).lower()
+    else:
+        host = raw.split(":", 1)[0].lower().strip()
+    return host in ("", "localhost", "::1", "0.0.0.0", "127.0.0.1") or host.startswith("127.")
+
+
+def _proxy_backup_path(base_dir=BASE_DIR):
+    return os.path.join(base_dir, "config", "proxy_backup.json")
+
+
+def save_external_system_proxy_backup(backup_dict, base_dir=BASE_DIR):
+    """Atomically write external system proxy backup JSON under _PROXY_BACKUP_LOCK."""
+    path = _proxy_backup_path(base_dir)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+    with _PROXY_BACKUP_LOCK:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(backup_dict, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+        os.replace(tmp, path)
+
+
+def try_read_saved_system_proxy(base_dir=BASE_DIR):
+    """Read saved external system proxy backup JSON, or None if missing/corrupt."""
+    path = _proxy_backup_path(base_dir)
+    with _PROXY_BACKUP_LOCK:
+        if not os.path.exists(path):
+            return None
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else None
+        except Exception:
+            return None
+
+
+def snapshot_external_system_proxy(base_dir=BASE_DIR):
+    """Backup an active non-loopback GNOME/KDE external proxy once before Dekisugi overrides it."""
+    if try_read_saved_system_proxy(base_dir) is not None:
+        return False
+    backup = {}
+    try:
+        if resolve_system_tool("gsettings"):
+            ok_m, mode_out, _, rc_m = run_system_command_capture(
+                ["gsettings", "get", "org.gnome.system.proxy", "mode"], timeout=2.0
+            )
+            mode = mode_out.strip().strip("'\"") if (ok_m and rc_m == 0) else "none"
+            if mode in ("manual", "auto"):
+                gnome = {"mode": mode}
+                if mode == "auto":
+                    ok_u, u_out, _, rc_u = run_system_command_capture(
+                        ["gsettings", "get", "org.gnome.system.proxy", "autoconfig-url"], timeout=2.0
+                    )
+                    auto_url = u_out.strip().strip("'\"") if (ok_u and rc_u == 0) else ""
+                    if auto_url and not is_loopback_proxy_host(auto_url):
+                        gnome["autoconfig_url"] = auto_url
+                        backup["gnome"] = gnome
+                else:
+                    has_external = False
+                    for proto in ("http", "https", "socks"):
+                        ok_h, h_out, _, rc_h = run_system_command_capture(
+                            ["gsettings", "get", f"org.gnome.system.proxy.{proto}", "host"], timeout=2.0
+                        )
+                        ok_p, p_out, _, rc_p = run_system_command_capture(
+                            ["gsettings", "get", f"org.gnome.system.proxy.{proto}", "port"], timeout=2.0
+                        )
+                        host = h_out.strip().strip("'\"") if (ok_h and rc_h == 0) else ""
+                        try:
+                            port = int(p_out.strip()) if (ok_p and rc_p == 0) else 0
+                        except ValueError:
+                            port = 0
+                        gnome[proto] = {"host": host, "port": port}
+                        if host and not is_loopback_proxy_host(host):
+                            has_external = True
+                    ok_ig, ig_out, _, rc_ig = run_system_command_capture(
+                        ["gsettings", "get", "org.gnome.system.proxy", "ignore-hosts"], timeout=2.0
+                    )
+                    if ok_ig and rc_ig == 0 and ig_out.strip():
+                        gnome["ignore_hosts"] = ig_out.strip()
+                    if has_external:
+                        backup["gnome"] = gnome
+    except Exception:
+        pass
+
+    try:
+        kread = resolve_system_tool("kreadconfig6") or resolve_system_tool("kreadconfig5")
+        if kread:
+            ok_t, t_out, _, rc_t = run_system_command_capture(
+                [kread, "--file", "kioslaverc", "--group", "Proxy Settings", "--key", "ProxyType"], timeout=2.0
+            )
+            ptype = t_out.strip() if (ok_t and rc_t == 0) else "0"
+            if ptype in ("1", "2"):
+                kde = {"ProxyType": ptype}
+                has_external = False
+                for key in ("httpProxy", "httpsProxy", "socksProxy", "NoProxyFor"):
+                    ok_k, k_out, _, rc_k = run_system_command_capture(
+                        [kread, "--file", "kioslaverc", "--group", "Proxy Settings", "--key", key], timeout=2.0
+                    )
+                    val = k_out.strip() if (ok_k and rc_k == 0) else ""
+                    if val:
+                        kde[key] = val
+                        if key != "NoProxyFor" and not is_loopback_proxy_host(val):
+                            has_external = True
+                if has_external:
+                    backup["kde"] = kde
+    except Exception:
+        pass
+
+    if not backup:
+        return False
+    save_external_system_proxy_backup(backup, base_dir=base_dir)
+    return True
+
+
+def apply_saved_system_proxy_backup(backup_dict):
+    """Apply saved GNOME/KDE external proxy entries; returns True iff all applicable writes succeed."""
+    if not isinstance(backup_dict, dict) or not backup_dict:
+        return False
+    all_ok = True
+    gnome = backup_dict.get("gnome")
+    if isinstance(gnome, dict) and resolve_system_tool("gsettings"):
+        mode = str(gnome.get("mode") or "none")
+        ok_m, _, _, rc_m = run_system_command_capture(
+            ["gsettings", "set", "org.gnome.system.proxy", "mode", mode], timeout=3.0
+        )
+        if not ok_m or rc_m != 0:
+            all_ok = False
+        if mode == "auto" and gnome.get("autoconfig_url"):
+            ok_u, _, _, rc_u = run_system_command_capture(
+                ["gsettings", "set", "org.gnome.system.proxy", "autoconfig-url", str(gnome["autoconfig_url"])], timeout=3.0
+            )
+            if not ok_u or rc_u != 0:
+                all_ok = False
+        elif mode == "manual":
+            for proto in ("http", "https", "socks"):
+                pd = gnome.get(proto)
+                if isinstance(pd, dict):
+                    ok_h, _, _, rc_h = run_system_command_capture(
+                        ["gsettings", "set", f"org.gnome.system.proxy.{proto}", "host", str(pd.get("host") or "")], timeout=3.0
+                    )
+                    ok_p, _, _, rc_p = run_system_command_capture(
+                        ["gsettings", "set", f"org.gnome.system.proxy.{proto}", "port", str(int(pd.get("port") or 0))], timeout=3.0
+                    )
+                    if not (ok_h and rc_h == 0 and ok_p and rc_p == 0):
+                        all_ok = False
+            if gnome.get("ignore_hosts"):
+                ok_ig, _, _, rc_ig = run_system_command_capture(
+                    ["gsettings", "set", "org.gnome.system.proxy", "ignore-hosts", str(gnome["ignore_hosts"])], timeout=3.0
+                )
+                if not ok_ig or rc_ig != 0:
+                    all_ok = False
+
+    kde = backup_dict.get("kde")
+    kwrite = resolve_system_tool("kwriteconfig6") or resolve_system_tool("kwriteconfig5")
+    if isinstance(kde, dict) and kwrite:
+        for key in ("ProxyType", "httpProxy", "httpsProxy", "socksProxy", "NoProxyFor"):
+            if key in kde:
+                ok_k, _, _, rc_k = run_system_command_capture(
+                    [kwrite, "--file", "kioslaverc", "--group", "Proxy Settings", "--key", key, str(kde[key])], timeout=3.0
+                )
+                if not ok_k or rc_k != 0:
+                    all_ok = False
+    return all_ok
+
+
+def restore_saved_system_proxy_transactional(apply_fn=None, base_dir=BASE_DIR):
+    """Transactionally restore saved external proxy: delete backup ONLY after apply_fn succeeds.
+
+    Returns (restored_ok, had_backup).
+    """
+    path = _proxy_backup_path(base_dir)
+    backup = try_read_saved_system_proxy(base_dir)
+    if backup is None:
+        return True, False
+    fn = apply_fn if apply_fn is not None else apply_saved_system_proxy_backup
+    try:
+        applied = bool(fn(backup))
+    except Exception as ex:
+        log_app_error("restore_saved_system_proxy_transactional", ex)
+        return False, True
+    if not applied:
+        return False, True
+    with _PROXY_BACKUP_LOCK:
+        try:
+            if os.path.exists(path):
+                os.remove(path)
+        except Exception as ex:
+            log_app_error("restore_saved_system_proxy_transactional.cleanup", ex)
+    return True, True
+
 
 def detect_linux_tun_conflicts():
     """Non-destructive check of Linux ip_forward and active concurrent virtual NICs (never modifies sysctl)."""
@@ -32,9 +435,11 @@ def detect_linux_tun_conflicts():
         env = _clean_subprocess_env()
         env["LANG"] = "C"
         env["LC_ALL"] = "C"
-        res = subprocess.run(["ip", "-j", "link", "show", "up"], env=env, capture_output=True, text=True, timeout=2.0)
-        if res.returncode == 0 and res.stdout.strip():
-            data = json.loads(res.stdout)
+        ok_ip, out_ip, _, rc_ip = run_system_command_capture(
+            ["ip", "-j", "link", "show", "up"], env=env, timeout=2.0
+        )
+        if ok_ip and rc_ip == 0 and out_ip.strip():
+            data = json.loads(out_ip)
             if isinstance(data, list):
                 up_ifaces = [str(item.get("ifname") or "") for item in data if item.get("ifname")]
     except Exception:
@@ -67,27 +472,49 @@ def detect_linux_tun_conflicts():
     }
 
 
-def _list_mihomo_pids():
+def _list_mihomo_pids(base_dir=BASE_DIR):
+    """List mihomo PIDs strictly scoped to base_dir/bin/mihomo via /proc/<pid>/exe (cmdline fallback)."""
     pids = []
+    expected_bin = os.path.realpath(os.path.join(base_dir, "bin", "mihomo"))
+    expected_root = os.path.realpath(base_dir)
+    abs_root = os.path.abspath(base_dir)
     try:
         for pid_dir in os.listdir("/proc"):
             if not pid_dir.isdigit():
                 continue
-            comm_file = f"/proc/{pid_dir}/comm"
+            pid = int(pid_dir)
+            if not _is_proc_alive_and_not_zombie(pid):
+                continue
+            matched = False
+            exe_matched_other = False
             try:
-                if os.path.exists(comm_file):
-                    with open(comm_file, "r") as f:
-                        if "mihomo" in f.read():
-                            pids.append(int(pid_dir))
-            except Exception:
+                raw_exe = os.readlink(f"/proc/{pid_dir}/exe")
+                clean_exe = raw_exe[:-10] if raw_exe.endswith(" (deleted)") else raw_exe
+                real_exe = os.path.realpath(clean_exe)
+                if real_exe == expected_bin:
+                    matched = True
+                elif os.path.basename(real_exe).startswith("mihomo"):
+                    exe_matched_other = True
+            except OSError:
                 pass
+            if not matched and not exe_matched_other:
+                try:
+                    comm = open(f"/proc/{pid_dir}/comm", "r", encoding="utf-8", errors="ignore").read().strip()
+                    if "mihomo" in comm:
+                        cmdline = open(f"/proc/{pid_dir}/cmdline", "rb").read().decode("utf-8", errors="ignore")
+                        if expected_root in cmdline or abs_root in cmdline:
+                            matched = True
+                except OSError:
+                    pass
+            if matched:
+                pids.append(pid)
     except Exception:
         pass
     return pids
 
 
-def _is_core_process_alive():
-    return len(_list_mihomo_pids()) > 0
+def _is_core_process_alive(base_dir=BASE_DIR):
+    return len(_list_mihomo_pids(base_dir)) > 0
 
 
 def run_user_systemctl(args, check=False, capture_output=True, text=True, timeout=8):
@@ -102,12 +529,27 @@ def run_user_systemctl(args, check=False, capture_output=True, text=True, timeou
         bus_path = f"/run/user/{uid}/bus"
         if os.path.exists(bus_path):
             env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={bus_path}"
-    cmd = ["systemctl", "--user"] + list(args)
-    return subprocess.run(cmd, check=check, capture_output=capture_output, text=text, env=env, timeout=timeout)
+    sc_bin = resolve_system_tool("systemctl") or "systemctl"
+    cmd = [sc_bin, "--user"] + list(args)
+    if capture_output:
+        ok, out_s, err_s, rc = run_system_command_capture(cmd, timeout=timeout, env=env)
+        if not ok:
+            if check:
+                raise subprocess.TimeoutExpired(cmd, timeout, output=out_s, stderr=err_s)
+            return subprocess.CompletedProcess(cmd, rc, out_s, err_s)
+        cp = subprocess.CompletedProcess(cmd, rc, out_s, err_s)
+        if check and rc != 0:
+            raise subprocess.CalledProcessError(rc, cmd, output=out_s, stderr=err_s)
+        return cp
+    return subprocess.run(cmd, check=check, env=env, timeout=timeout, close_fds=True)
 
 
-def apply_system_proxy_port(proxy_port):
-    """Apply GNOME/KDE/Flatpak/systemd desktop manual proxy pointing to 127.0.0.1:<proxy_port>."""
+def apply_system_proxy_port(proxy_port, base_dir=BASE_DIR):
+    """Snapshot any external proxy, then apply GNOME/KDE/Flatpak/systemd manual proxy to 127.0.0.1:<proxy_port>."""
+    try:
+        snapshot_external_system_proxy(base_dir)
+    except Exception as e:
+        log_app_error("apply_system_proxy_port.snapshot", e)
     cmd_enable = (
         f'PROXY_PORT="{int(proxy_port)}"\n'
         f'NO_PROXY_CSV="{NO_PROXY_CSV}"\n'
@@ -170,10 +612,34 @@ systemctl --user set-environment http_proxy="http://127.0.0.1:$PROXY_PORT" https
         log_app_error("apply_system_proxy_port", e)
 
 
-def clear_system_proxy_completely():
-    """彻底还原 GNOME/KDE 系统代理、桌面环境变量、Flatpak 及 KIO/NetworkManager 栈，确保直连无残留。"""
+def _clear_dekisugi_env_only():
+    """Clean Dekisugi's env file, Flatpak overrides, and systemd proxy env without clobbering restored GNOME/KDE proxy."""
+    env_cleanup = r'''
+rm -f "$HOME/.dekisugi"
+for RC in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.zshrc"; do
+    if [ -f "$RC" ]; then
+        sed -i '/\.dekisugi/d' "$RC" 2>/dev/null || true
+    fi
+done
+if command -v flatpak &>/dev/null; then
+    flatpak override --user --unset-env=http_proxy --unset-env=https_proxy --unset-env=all_proxy --unset-env=HTTP_PROXY --unset-env=HTTPS_PROXY --unset-env=ALL_PROXY --unset-env=no_proxy --unset-env=NO_PROXY 2>/dev/null || true
+fi
+systemctl --user unset-environment http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY no_proxy NO_PROXY 2>/dev/null || true
+nmcli general reload 2>/dev/null || true
+'''
+    bash_bin = resolve_system_tool("bash") or "/bin/bash"
+    run_system_command_capture([bash_bin, "-c", env_cleanup], timeout=5.0)
+
+
+def clear_system_proxy_completely(base_dir=BASE_DIR):
+    """Transactionally restore any backed-up external proxy; else clear GNOME/KDE/Flatpak/systemd proxy stacks."""
     try:
-        subprocess.run(["bash", "-c", STOP_SH], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        restored_ok, had_backup = restore_saved_system_proxy_transactional(base_dir=base_dir)
+        if had_backup and restored_ok:
+            _clear_dekisugi_env_only()
+        else:
+            bash_bin = resolve_system_tool("bash") or "/bin/bash"
+            run_system_command_capture([bash_bin, "-c", STOP_SH], timeout=8.0)
     except Exception as e:
         log_app_error("clear_system_proxy_completely", e)
     for var in ["http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "no_proxy", "NO_PROXY"]:
@@ -181,13 +647,16 @@ def clear_system_proxy_completely():
 
 
 def _flush_linux_dns_caches():
-    """Silently flush systemd-resolved DNS caches if available."""
+    """Silently flush systemd-resolved / nscd DNS caches using absolute tool paths."""
     try:
-        env = os.environ.copy()
+        env = _clean_subprocess_env()
         env.pop("LD_LIBRARY_PATH", None)
-        env.pop("LD_PRELOAD", None)
-        if shutil.which("resolvectl"):
-            subprocess.run(["resolvectl", "flush-caches"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, timeout=1.5)
+        if resolve_system_tool("resolvectl"):
+            run_system_command_capture(["resolvectl", "flush-caches"], timeout=1.5, env=env)
+        elif resolve_system_tool("systemd-resolve"):
+            run_system_command_capture(["systemd-resolve", "--flush-caches"], timeout=1.5, env=env)
+        if resolve_system_tool("nscd"):
+            run_system_command_capture(["nscd", "-i", "hosts"], timeout=1.5, env=env)
     except Exception:
         pass
 
@@ -210,9 +679,9 @@ def ensure_mihomo_executable(base_dir=BASE_DIR):
 def check_user_password_set() -> bool:
     """Return False if the current Linux account has no password or locked password (e.g. SteamOS default)."""
     try:
-        res = subprocess.run(["passwd", "-S"], capture_output=True, text=True, timeout=3)
-        out = (res.stdout or "").strip()
-        if res.returncode != 0 or not out:
+        ok, out, _, rc = run_system_command_capture(["passwd", "-S"], timeout=3.0)
+        out = (out or "").strip()
+        if not ok or rc != 0 or not out:
             user = os.environ.get("USER") or ""
             if not user:
                 try:
@@ -221,8 +690,8 @@ def check_user_password_set() -> bool:
                 except Exception:
                     user = ""
             if user:
-                res = subprocess.run(["passwd", "-S", user], capture_output=True, text=True, timeout=3)
-                out = (res.stdout or "").strip()
+                ok, out, _, rc = run_system_command_capture(["passwd", "-S", user], timeout=3.0)
+                out = (out or "").strip()
         if out:
             parts = out.split()
             if len(parts) >= 2 and parts[1].upper() in ("NP", "L", "LK"):
@@ -250,7 +719,8 @@ def build_password_required_message(feature_zh, feature_en, can_open_konsole=Fal
 
 def _resolve_desktop_dir():
     try:
-        d = subprocess.check_output(["xdg-user-dir", "DESKTOP"], text=True).strip()
+        ok, out, _, rc = run_system_command_capture(["xdg-user-dir", "DESKTOP"], timeout=2.0)
+        d = (out or "").strip() if (ok and rc == 0) else ""
         if d and os.path.exists(d):
             return d
     except Exception:
@@ -470,18 +940,16 @@ def kill_old_gui():
 
 
 def get_local_ip():
-    import subprocess
     try:
-        # 尝试通过 ip 命令获取所有 IPv4 地址
-        output = subprocess.check_output("ip -4 addr show", shell=True, text=True)
-        import re
-        ips = re.findall(r'inet\s+([0-9.]+)', output)
-        for ip in ips:
-            if not ip.startswith('127.') and not ip.startswith('198.18.'):
-                return ip
+        ok, output, _, rc = run_system_command_capture(["ip", "-4", "addr", "show"], timeout=2.0)
+        if ok and rc == 0 and output:
+            ips = re.findall(r'inet\s+([0-9.]+)', output)
+            for ip in ips:
+                if not ip.startswith('127.') and not ip.startswith('198.18.'):
+                    return ip
     except Exception:
         pass
-        
+
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         s.connect(("8.8.8.8", 80))

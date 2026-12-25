@@ -8,9 +8,9 @@ on:
         required: true
         default: 'v1.0.0'
       mihomo_tag:
-        description: 'Optional stable Mihomo tag (leave empty for latest stable vX.Y.Z)'
+        description: 'Stable Mihomo tag (pinned default v1.19.34; set latest to track upstream)'
         required: false
-        default: ''
+        default: 'v1.19.34'
       zashboard_tag:
         description: 'Optional Zashboard release tag (leave empty for latest release)'
         required: false
@@ -79,6 +79,7 @@ jobs:
               "| --- | --- | --- |",
               f"| ``dekisugi-linux-amd64-{ver}.tar.gz`` | Standard (x86_64 AVX2 CPUs, Mihomo ``{mf['MihomoTag']}`` v3) | ``{mf['StandardTarSha256']}`` |",
               f"| ``dekisugi-linux-amd64-{ver}-compatible.tar.gz`` | Compatible (x86_64 non-AVX2 CPUs, Mihomo ``{mf['MihomoTag']}`` v1) | ``{mf['CompatTarSha256']}`` |",
+              f"| ``dekisugi-linux-amd64-{ver}_panel.tar.gz`` | Panel-only light update (no core/GeoData/Zashboard) | ``{mf['PanelTarSha256']}`` |",
               f"| Upstream [Mihomo](https://github.com/MetaCubeX/mihomo/releases/tag/{mf['MihomoTag']}) | ``{mf['MihomoTag']}`` | Standard ``.gz``: ``{mf['MihomoStdGzSha256']}``<br>Compatible ``.gz``: ``{mf['MihomoCmpGzSha256']}`` |",
               f"| Upstream [Zashboard](https://github.com/Zephyruso/zashboard/releases/tag/{mf['ZashboardTag']}) | ``{mf['ZashboardTag']}`` | ``dist.zip``: ``{mf['ZashboardZipSha256']}`` |",
               f"| Upstream [meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat/releases/tag/{mf['GeoDataTag']}) | ``{mf['GeoDataTag']}`` | ``geoip.metadb``: ``{mf['GeoIpSha256']}``<br>``GeoSite.dat``: ``{mf['GeoSiteSha256']}`` |",
@@ -92,6 +93,8 @@ jobs:
               mf["StandardTar"] + ".sha256",
               mf["CompatTar"],
               mf["CompatTar"] + ".sha256",
+              mf["PanelTar"],
+              mf["PanelTar"] + ".sha256",
           ]
           repo = os.environ["GITHUB_REPOSITORY"]
           sha = os.environ["GITHUB_SHA"]

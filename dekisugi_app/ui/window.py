@@ -21,6 +21,7 @@ from dekisugi_app.common.constants import (
 from dekisugi_app.common.system_linux import (
     clear_system_proxy_completely,
     ensure_mihomo_executable,
+    handle_restart_wait_arg,
     kill_old_gui,
     run_user_systemctl,
     sync_desktop_and_menu_shortcuts,
@@ -1028,9 +1029,12 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
 
 
 def main():
+    # Wait for restarting parent process BEFORE auto-heal cleanup or single-instance lock
+    handle_restart_wait_arg(sys.argv[1:])
     cleanup_leftover_update_artifacts()
 
     parser = argparse.ArgumentParser(description="dekisugi")
+    parser.add_argument("--restart-wait", dest="restart_wait", default="", help="Wait for parent PID exit before startup")
     parser.add_argument("--start", action="store_true", help="Start the proxy engine")
     parser.add_argument("--start-foreground", action="store_true", help="Start the proxy engine in foreground")
     parser.add_argument("--stop", action="store_true", help="Stop the proxy engine")
@@ -1111,7 +1115,7 @@ WantedBy=default.target
         sys.exit(0)
 
     ensure_mihomo_executable(BASE_DIR)
-    sync_desktop_and_menu_shortcuts(BASE_DIR)
+    threading.Thread(target=sync_desktop_and_menu_shortcuts, args=(BASE_DIR,), daemon=True).start()
 
     Gtk.Window.set_default_icon_from_file(os.path.join(BASE_DIR, "dekisugi.png"))
     GLib.set_prgname('Dekisugi')
