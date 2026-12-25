@@ -47,6 +47,7 @@ class MorandiCodeEditor(Gtk.Box):
         on_text_changed=None,
         on_save_shortcut=None,
         min_height=280,
+        gutter_width=46,
     ):
         super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         self.get_style_context().add_class("code-editor-shell")
@@ -55,7 +56,8 @@ class MorandiCodeEditor(Gtk.Box):
         self._on_save_shortcut = on_save_shortcut
         self._highlight_idle_id = None
         self._cursor_idle_id = None
-        self._gutter_width = 46
+        self._min_gutter_width = int(gutter_width or 46)
+        self._gutter_width = self._min_gutter_width
         self._fallback_undo = []
         self._fallback_redo = []
         self._suppress_undo = False
@@ -234,7 +236,7 @@ class MorandiCodeEditor(Gtk.Box):
 
     def _update_gutter_width(self):
         digits = max(2, len(str(max(1, self.buffer.get_line_count()))))
-        desired = 18 + digits * 9 + 12
+        desired = max(self._min_gutter_width, 18 + digits * 9 + 12)
         if desired != self._gutter_width:
             self._gutter_width = desired
             self.gutter.set_size_request(desired, -1)
@@ -544,9 +546,9 @@ class YamlEditorDialog(Gtk.Dialog):
             modal=True,
             destroy_with_parent=True,
         )
-        attach_dialog_to_parent(self, parent)
-        self.set_default_size(740, 540)
-        self.set_size_request(600, 420)
+        attach_dialog_to_parent(self, parent, resizable=True)
+        self.set_default_size(760, 540)
+        self.set_size_request(620, 440)
         self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
         self.get_style_context().add_class("morandi-dialog")
 
@@ -625,7 +627,7 @@ class YamlEditorDialog(Gtk.Dialog):
 
         if self._mode == "rules":
             if self._template_callback:
-                btn_tpl = _make_bilingual_dialog_btn("模板", "Template", "btn-secondary", min_w=96, icon_name="document-new-symbolic")
+                btn_tpl = _make_bilingual_dialog_btn("模板", "Template", "btn-primary", min_w=96, icon_name="document-new-symbolic")
                 btn_tpl.connect("clicked", self._on_template_clicked)
                 action_row.pack_start(btn_tpl, False, False, 0)
             btn_clear = _make_bilingual_dialog_btn("清空", "Clear", "btn-danger", min_w=92, icon_name="edit-clear-symbolic")
@@ -643,7 +645,7 @@ class YamlEditorDialog(Gtk.Dialog):
             action_row.pack_start(btn_cancel, False, False, 0)
 
         elif self._mode == "single_node":
-            self._btn_flag = _make_bilingual_dialog_btn("旗帜", "Flag", "btn-secondary", min_w=94, icon_name="starred-symbolic")
+            self._btn_flag = _make_bilingual_dialog_btn("旗帜", "Flag", "btn-primary", min_w=94, icon_name="starred-symbolic")
             self._flag_popover = FlagPickerPopover(self._btn_flag, self._on_flag_picked)
             self._btn_flag.connect("clicked", lambda *_: self._flag_popover.popup())
             action_row.pack_start(self._btn_flag, False, False, 0)
@@ -661,7 +663,7 @@ class YamlEditorDialog(Gtk.Dialog):
 
         else:
             # block mode
-            btn_cancel = _make_bilingual_dialog_btn("取消", "Cancel", "btn-secondary", min_w=96, icon_name="window-close-symbolic")
+            btn_cancel = _make_bilingual_dialog_btn("取消", "Cancel", "btn-primary", min_w=96, icon_name="window-close-symbolic")
             btn_cancel.connect("clicked", lambda *_: self.response(Gtk.ResponseType.CANCEL))
             action_row.pack_start(btn_cancel, False, False, 0)
 

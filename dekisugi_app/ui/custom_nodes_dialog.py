@@ -50,6 +50,7 @@ class RoleCyclePill(Gtk.Button):
         self.get_style_context().add_class("role-pill-btn")
 
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        box.set_halign(Gtk.Align.CENTER)
         self._dot = Gtk.DrawingArea()
         self._dot.set_size_request(8, 8)
         self._dot.connect("draw", self._on_draw_dot)
@@ -136,6 +137,8 @@ class ImportRoleSelector(Gtk.Box):
     def __init__(self, initial_role=CustomNodeRole.DIRECT, on_changed=None):
         super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         self.get_style_context().add_class("role-seg-box")
+        self.set_homogeneous(True)
+        self.set_size_request(276, 26)
         self._role = CustomNodeRole(initial_role)
         self._on_changed = on_changed
         self._buttons = {}
@@ -151,7 +154,7 @@ class ImportRoleSelector(Gtk.Box):
             btn.get_style_context().add_class("role-seg-btn")
             btn.connect("clicked", self._on_btn_click, role)
             self._buttons[role] = btn
-            self.pack_start(btn, False, False, 0)
+            self.pack_start(btn, True, True, 0)
 
         self._sync_styles()
 
@@ -186,13 +189,13 @@ class CustomNodeCard(Gtk.Frame):
         self.set_shadow_type(Gtk.ShadowType.NONE)
         self.get_style_context().add_class("custom-node-card")
 
-        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
-        root.set_border_width(9)
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        root.set_border_width(8)
 
         # Row 1: Flag badge + Clean Name (no duplicate emoji) + Enable switch
-        top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
         kind = NodeBadgeEngine.detect_kind(entry.name)
-        self._badge = BadgeWidget(kind=kind, size=18)
+        self._badge = BadgeWidget(kind=kind, size=16)
         top.pack_start(self._badge, False, False, 0)
 
         clean_name = NodeBadgeEngine.clean_node_name(entry.name) or entry.name
@@ -208,6 +211,7 @@ class CustomNodeCard(Gtk.Frame):
         self._sw_enable.set_active(bool(entry.enabled))
         self._sw_enable.set_valign(Gtk.Align.CENTER)
         self._sw_enable.get_style_context().add_class("green-switch")
+        self._sw_enable.get_style_context().add_class("card-mini-switch")
         self._sw_enable.connect("notify::active", self._on_switch_changed)
         top.pack_end(self._sw_enable, False, False, 0)
         root.pack_start(top, False, False, 0)
@@ -222,10 +226,14 @@ class CustomNodeCard(Gtk.Frame):
         lbl_sub.set_tooltip_text(f"{proto} {endpoint}")
         root.pack_start(lbl_sub, False, False, 0)
 
+        divider = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+        divider.get_style_context().add_class("custom-card-divider")
+        root.pack_start(divider, False, False, 0)
+
         # Row 3: Role pill + UDP pill
-        pills = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        pills = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
         self._role_pill = RoleCyclePill(entry.role, on_changed=self._on_role_changed)
-        pills.pack_start(self._role_pill, False, False, 0)
+        pills.pack_start(self._role_pill, True, True, 0)
 
         self._udp_pill = UdpPillButton(entry.udp_enabled, on_toggled=self._on_udp_changed)
         pills.pack_end(self._udp_pill, False, False, 0)
@@ -290,9 +298,9 @@ class CustomNodesDialog(Gtk.Dialog):
             modal=True,
             destroy_with_parent=True,
         )
-        attach_dialog_to_parent(self, parent)
-        self.set_default_size(860, 640)
-        self.set_size_request(680, 520)
+        attach_dialog_to_parent(self, parent, resizable=True)
+        self.set_default_size(790, 545)
+        self.set_size_request(700, 480)
         self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
         self.get_style_context().add_class("morandi-dialog")
 
@@ -300,17 +308,18 @@ class CustomNodesDialog(Gtk.Dialog):
         self._on_saved = on_saved
         self._busy = False
         self.saved_ok = False
-        self._last_cols = 2
+        self._last_cols = 3
 
         raw_nodes = read_override_part_text("nodes", base_dir)
         self._entries = parse_nodes_yaml_file(raw_nodes)
 
         content = self.get_content_area()
-        content.set_border_width(14)
-        content.set_spacing(10)
+        content.set_border_width(0)
+        content.set_spacing(0)
 
-        # Header
+        # Full-bleed Header with bottom 1px divider
         hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        hdr.get_style_context().add_class("custom-dlg-header")
         link_surf = render_svg_surface(SVG_LINK, "#22272D", 18)
         if link_surf is not None:
             img_link = Gtk.Image.new_from_surface(link_surf)
@@ -331,14 +340,25 @@ class CustomNodesDialog(Gtk.Dialog):
         hdr.pack_start(hdr_text, True, True, 0)
         content.pack_start(hdr, False, False, 0)
 
-        # Quick Import card
-        imp_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        imp_card.get_style_context().add_class("custom-import-card")
+        # Padded Body
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        body.set_margin_start(16)
+        body.set_margin_end(16)
+        body.set_margin_top(6)
+        body.set_margin_bottom(6)
 
-        lbl_imp = Gtk.Label(label="快速导入 / Quick Import (URI / YAML)")
-        lbl_imp.get_style_context().add_class("field-label-zh")
-        lbl_imp.set_xalign(0.0)
-        imp_card.pack_start(lbl_imp, False, False, 0)
+        # Quick Import Card using Morandi overlay title on top border
+        imp_overlay = Gtk.Overlay()
+        imp_overlay.set_margin_top(2)
+        imp_card_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        imp_card_frame.get_style_context().add_class("card-frame-box")
+        imp_card_frame.set_margin_top(8)
+
+        imp_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        imp_card.set_margin_start(12)
+        imp_card.set_margin_end(12)
+        imp_card.set_margin_top(12)
+        imp_card.set_margin_bottom(10)
 
         lbl_sup = Gtk.Label(
             label="支持 / Support: SS / SSR / VLESS / VMess / Trojan / Hy2 / TUIC / AnyTLS / SOCKS5 / HTTP / WG / YAML"
@@ -350,26 +370,45 @@ class CustomNodesDialog(Gtk.Dialog):
         self._import_editor = MorandiCodeEditor(
             initial_text="",
             placeholder_text=DEFAULT_PLACEHOLDER_4LINE,
-            min_height=104,
+            min_height=92,
+            gutter_width=36,
         )
         imp_card.pack_start(self._import_editor, False, False, 0)
 
         # Action bar below editor
         imp_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        imp_bar.set_margin_top(2)
         lbl_role = Gtk.Label(label="导入角色 / Role:")
         lbl_role.get_style_context().add_class("field-label-zh")
+        lbl_role.set_valign(Gtk.Align.CENTER)
         imp_bar.pack_start(lbl_role, False, False, 0)
 
         self._role_selector = ImportRoleSelector(CustomNodeRole.DIRECT)
+        self._role_selector.set_valign(Gtk.Align.CENTER)
         imp_bar.pack_start(self._role_selector, False, False, 0)
 
         imp_bar.pack_start(Gtk.Box(), True, True, 0)
 
-        self._btn_add = _make_bilingual_dialog_btn("+ 解析添加 / Add", "", "btn-success", min_w=138, icon_name=None)
+        self._btn_add = Gtk.Button(label="+ 解析添加 / Add")
+        self._btn_add.get_style_context().add_class("btn-success")
+        self._btn_add.get_style_context().add_class("btn-import-add")
+        self._btn_add.set_size_request(136, 30)
+        self._btn_add.set_valign(Gtk.Align.CENTER)
         self._btn_add.connect("clicked", self._on_import_add)
         imp_bar.pack_end(self._btn_add, False, False, 0)
         imp_card.pack_start(imp_bar, False, False, 0)
-        content.pack_start(imp_card, False, False, 0)
+
+        imp_card_frame.pack_start(imp_card, True, True, 0)
+        imp_overlay.add(imp_card_frame)
+
+        lbl_imp_badge = Gtk.Label(label="快速导入 / Quick Import (URI / YAML)")
+        lbl_imp_badge.get_style_context().add_class("card-header-badge")
+        lbl_imp_badge.set_halign(Gtk.Align.START)
+        lbl_imp_badge.set_valign(Gtk.Align.START)
+        lbl_imp_badge.set_margin_start(14)
+        lbl_imp_badge.set_margin_top(0)
+        imp_overlay.add_overlay(lbl_imp_badge)
+        body.pack_start(imp_overlay, False, False, 0)
 
         # Added Nodes header
         list_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -382,13 +421,14 @@ class CustomNodesDialog(Gtk.Dialog):
         self._lbl_stats.get_style_context().add_class("custom-stats-lbl")
         self._lbl_stats.set_xalign(1.0)
         list_bar.pack_end(self._lbl_stats, False, False, 0)
-        content.pack_start(list_bar, False, False, 0)
+        body.pack_start(list_bar, False, False, 0)
 
         # Cards FlowBox inside ScrolledWindow
         self._scrolled = Gtk.ScrolledWindow()
         self._scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self._scrolled.set_hexpand(True)
         self._scrolled.set_vexpand(True)
+        self._scrolled.set_min_content_height(150)
         self._scrolled.get_style_context().add_class("custom-cards-scroll")
 
         self._cards_stack = Gtk.Stack()
@@ -398,7 +438,7 @@ class CustomNodesDialog(Gtk.Dialog):
         self._flow.set_homogeneous(True)
         self._flow.set_row_spacing(8)
         self._flow.set_column_spacing(8)
-        self._flow.set_min_children_per_line(2)
+        self._flow.set_min_children_per_line(3)
         self._flow.set_max_children_per_line(3)
 
         empty_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -415,17 +455,19 @@ class CustomNodesDialog(Gtk.Dialog):
         self._cards_stack.add_named(empty_box, "empty")
         self._scrolled.add(self._cards_stack)
         self._scrolled.connect("size-allocate", self._on_scroll_resize)
-        content.pack_start(self._scrolled, True, True, 0)
+        body.pack_start(self._scrolled, True, True, 0)
+        content.pack_start(body, True, True, 0)
 
-        # Bottom footer: status left, Green Save & Apply left of Red Cancel on right
+        # Full-bleed bottom footer with top 1px divider
         footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        footer.get_style_context().add_class("custom-dlg-footer")
         self._lbl_status = Gtk.Label(label="")
         self._lbl_status.get_style_context().add_class("editor-status-msg")
         self._lbl_status.set_xalign(0.0)
         self._lbl_status.set_ellipsize(Pango.EllipsizeMode.END)
         footer.pack_start(self._lbl_status, True, True, 0)
 
-        self._btn_apply = _make_bilingual_dialog_btn("保存并生效", "Save & Apply", "btn-success", min_w=132, icon_name="document-save-symbolic")
+        self._btn_apply = _make_bilingual_dialog_btn("保存并生效", "Save & Apply", "btn-success", min_w=152, icon_name="document-save-symbolic")
         self._btn_apply.connect("clicked", self._on_save_apply)
         footer.pack_start(self._btn_apply, False, False, 0)
 
@@ -439,9 +481,9 @@ class CustomNodesDialog(Gtk.Dialog):
 
     def _on_scroll_resize(self, _widget, alloc):
         cols = 2
-        if alloc.width >= 1060:
+        if alloc.width >= 980:
             cols = 4
-        elif alloc.width >= 780:
+        elif alloc.width >= 680:
             cols = 3
         if cols != self._last_cols:
             self._last_cols = cols

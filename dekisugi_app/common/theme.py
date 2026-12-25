@@ -1490,9 +1490,9 @@ progressbar.update-progress-bar progress {
     background-image: none;
     background-color: #527B5C;
     border: 1px solid #201C30;
-    border-radius: 8px;
-    padding: 4px 12px;
-    min-height: 28px;
+    border-radius: 7px;
+    padding: 2px 10px;
+    min-height: 26px;
     margin: 0px 2px 2px 0px;
     box-shadow: 2px 2px 0px #201C30;
     transition: all 80ms ease;
@@ -1509,7 +1509,7 @@ progressbar.update-progress-bar progress {
     color: #FFFFFF;
 }
 .btn-custom-nodes .custom-btn-zh {
-    font-size: 12px;
+    font-size: 11px;
     font-weight: bold;
     color: #FFFFFF;
 }
@@ -1517,13 +1517,15 @@ progressbar.update-progress-bar progress {
     font-size: 10px;
     color: rgba(255, 255, 255, 0.84);
 }
+.btn-custom-nodes label.custom-count-badge,
 .custom-count-badge {
     background-color: #FFFFFF;
     border: none;
     border-radius: 99px;
-    padding: 1px 6px;
+    padding: 0px 5px;
     min-width: 18px;
-    font-size: 11px;
+    min-height: 16px;
+    font-size: 10.5px;
     font-weight: bold;
     color: #2E5238;
 }
@@ -1535,11 +1537,20 @@ progressbar.update-progress-bar progress {
 }
 .btn-custom-nodes:disabled label,
 .btn-custom-nodes:disabled .custom-btn-zh,
-.btn-custom-nodes:disabled .custom-btn-en,
+.btn-custom-nodes:disabled .custom-btn-en {
+    color: #8A919B;
+    background-color: transparent;
+}
+.btn-custom-nodes:disabled label.custom-count-badge,
 .btn-custom-nodes:disabled .custom-count-badge {
     color: #8A919B;
-    background-color: rgba(255, 255, 255, 0.45);
+    background-color: rgba(255, 255, 255, 0.55);
     border-color: #C2C6CC;
+}
+.adv-field-label {
+    font-size: 11.5px;
+    font-weight: normal;
+    color: #22272D;
 }
 
 button.btn-repair {
@@ -1611,8 +1622,8 @@ button.eye-btn-open:active {
     background-color: #465463;
     border: 1px solid #201C30;
     border-radius: 8px;
-    padding: 6px 12px;
-    min-height: 42px;
+    padding: 4px 10px 4px 12px;
+    min-height: 40px;
     margin: 0px 2px 2px 0px;
     box-shadow: 2px 2px 0px #201C30;
     transition: all 100ms ease;
@@ -1636,12 +1647,25 @@ button.eye-btn-open:active {
     background: transparent;
 }
 .override-chip-lbl {
-    font-size: 13px;
+    font-size: 12.5px;
     font-weight: bold;
     color: #FFFFFF;
 }
 .override-block-chip-disabled .override-chip-lbl {
     color: #7A8088;
+}
+.override-block-chip switch.override-block-switch {
+    background-color: #6C7886;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    min-width: 36px;
+    min-height: 20px;
+}
+.override-block-chip switch.override-block-switch:hover {
+    background-color: #7A8796;
+}
+.override-block-chip switch.override-block-switch:checked {
+    background-color: #5EA36E;
+    border-color: rgba(255, 255, 255, 0.25);
 }
 
 .override-block-card {
@@ -1718,8 +1742,46 @@ switch.green-switch:disabled:checked {
     opacity: 0.6;
 }
 
-.morandi-dialog {
-    background-color: #F7F5F0;
+.morandi-dialog,
+dialog.morandi-dialog,
+dialog.morandi-dialog .dialog-vbox {
+    background-color: #ECEAE4;
+}
+.custom-dlg-header {
+    background-color: #ECEAE4;
+    border-bottom: 1px solid #D8D4C8;
+    padding: 8px 16px;
+}
+.custom-dlg-footer {
+    background-color: #ECEAE4;
+    border-top: 1px solid #D8D4C8;
+    padding: 8px 16px;
+}
+.custom-card-divider {
+    background-color: #EFECE4;
+    min-height: 1px;
+    margin: 1px 0px;
+}
+button.btn-import-add {
+    min-height: 28px;
+    padding: 2px 12px;
+    border-radius: 7px;
+}
+button.btn-import-add label {
+    font-size: 11.5px;
+    font-weight: bold;
+    color: #FFFFFF;
+}
+switch.card-mini-switch {
+    min-width: 30px;
+    min-height: 16px;
+    border-radius: 10px;
+}
+switch.card-mini-switch slider {
+    min-width: 12px;
+    min-height: 12px;
+    border-radius: 8px;
+    margin: 1px;
 }
 .editor-header-title {
     font-size: 14px;
@@ -1744,9 +1806,9 @@ switch.green-switch:disabled:checked {
 }
 .code-editor-placeholder {
     color: #999DA4;
-    font-family: "Noto Sans Mono", "DejaVu Sans Mono", "Noto Sans CJK SC", monospace;
-    font-size: 11px;
-    padding: 8px 10px;
+    font-family: "Noto Sans", "Noto Sans CJK SC", sans-serif;
+    font-size: 10.5px;
+    padding: 6px 8px;
 }
 .editor-status-bar {
     padding: 2px 2px 0px 2px;
@@ -1812,10 +1874,10 @@ button.role-seg-btn {
     background-color: transparent;
     background-image: none;
     border: none;
-    border-radius: 4px;
-    padding: 3px 9px;
-    min-height: 22px;
-    font-size: 11px;
+    border-radius: 4.5px;
+    padding: 1px 8px;
+    min-height: 20px;
+    font-size: 10.5px;
     font-weight: bold;
     color: #5D636A;
 }
@@ -1836,8 +1898,8 @@ button.role-seg-btn.role-seg-active label {
     color: #923D4D;
 }
 button.custom-card-action-btn {
-    min-height: 24px;
-    padding: 2px 8px;
+    min-height: 22px;
+    padding: 1px 6px;
     border-radius: 6px;
 }
 button.custom-card-action-btn label {
@@ -3170,8 +3232,25 @@ button.msgbox-btn-cancel:hover {
 }
 
 /* === Shared Modal & Phase 2 Dialog Styles in GameMode === */
-.morandi-dialog {
-    background-color: #F7F5F0;
+.morandi-dialog,
+dialog.morandi-dialog,
+dialog.morandi-dialog .dialog-vbox {
+    background-color: #ECEAE4;
+}
+.custom-dlg-header {
+    background-color: #ECEAE4;
+    border-bottom: 1px solid #D8D4C8;
+    padding: 8px 16px;
+}
+.custom-dlg-footer {
+    background-color: #ECEAE4;
+    border-top: 1px solid #D8D4C8;
+    padding: 8px 16px;
+}
+.custom-card-divider {
+    background-color: #EFECE4;
+    min-height: 1px;
+    margin: 1px 0px;
 }
 .morandi-dialog .editor-header-title {
     font-size: 14px;
@@ -3183,6 +3262,7 @@ button.msgbox-btn-cancel:hover {
 .morandi-dialog .field-label-en {
     color: #465463;
 }
+.adv-field-label { font-size: 11.5px; font-weight: normal; color: #22272D; }
 .code-editor-shell {
     background-color: #FFFFFF;
     border: 1px solid #D8D4C8;
@@ -3197,9 +3277,9 @@ button.msgbox-btn-cancel:hover {
 }
 .code-editor-placeholder {
     color: #999DA4;
-    font-family: "Noto Sans Mono", "DejaVu Sans Mono", "Noto Sans CJK SC", monospace;
-    font-size: 11px;
-    padding: 8px 10px;
+    font-family: "Noto Sans", "Noto Sans CJK SC", sans-serif;
+    font-size: 10.5px;
+    padding: 6px 8px;
 }
 .editor-status-msg { font-size: 11px; font-weight: 600; }
 .editor-status-ok { color: #2E6A42; }
@@ -3212,6 +3292,7 @@ popover.flag-picker-popover {
 }
 .custom-import-card { background-color: #FFFFFF; border: 1px solid #D8D4C8; border-radius: 10px; padding: 10px; }
 .role-seg-box { background-color: #F4F1EA; border: 1px solid #D4CFBF; border-radius: 6px; padding: 2px; }
+button.role-seg-btn { min-height: 20px; padding: 1px 8px; font-size: 10.5px; font-weight: bold; border-radius: 4.5px; }
 button.role-seg-btn.role-seg-active { background-color: #923D4D; color: #FFFFFF; }
 frame.custom-node-card { background-color: #FFFFFF; border: 1px solid #D8D4C8; border-radius: 9px; }
 .custom-node-name { font-size: 12px; font-weight: bold; color: #22272D; }
@@ -3222,10 +3303,22 @@ button.role-pill-entry { background-color: #EBF2F8; border-color: #BCD0E4; }
 button.role-pill-exit { background-color: #F9ECEF; border-color: #E2C0C8; }
 button.udp-pill-on { background-color: #E7F3EA; border: 1px solid #B8D7C0; color: #2E6A42; }
 button.udp-pill-off { background-color: #EFECE5; border: 1px solid #D8D4C8; color: #888D94; }
-.btn-custom-nodes { background-color: #527B5C; border: 1px solid #201C30; border-radius: 8px; padding: 4px 12px; }
-.custom-count-badge { background-color: #FFFFFF; color: #2E5238; border-radius: 99px; padding: 1px 6px; font-weight: bold; }
-.override-block-chip { background-color: #465463; border: 1px solid #201C30; border-radius: 8px; padding: 6px 12px; min-height: 42px; }
-.override-chip-lbl { font-size: 13px; font-weight: bold; color: #FFFFFF; }
+.btn-custom-nodes { background-color: #527B5C; border: 1px solid #201C30; border-radius: 7px; padding: 2px 10px; min-height: 26px; }
+.btn-custom-nodes label { color: #FFFFFF; }
+.btn-custom-nodes .custom-btn-zh { font-size: 11px; font-weight: bold; color: #FFFFFF; }
+.btn-custom-nodes label.custom-count-badge,
+.custom-count-badge { background-color: #FFFFFF; color: #2E5238; border-radius: 99px; padding: 0px 5px; min-width: 18px; min-height: 16px; font-size: 10.5px; font-weight: bold; }
+.btn-custom-nodes:disabled label.custom-count-badge,
+.btn-custom-nodes:disabled .custom-count-badge { color: #8A919B; background-color: rgba(255, 255, 255, 0.55); }
+button.btn-import-add { min-height: 28px; padding: 2px 12px; border-radius: 7px; }
+button.btn-import-add label { font-size: 11.5px; font-weight: bold; color: #FFFFFF; }
+switch.card-mini-switch { min-width: 30px; min-height: 16px; border-radius: 10px; }
+switch.card-mini-switch slider { min-width: 12px; min-height: 12px; border-radius: 8px; margin: 1px; }
+.override-block-chip { background-color: #465463; border: 1px solid #201C30; border-radius: 8px; padding: 4px 10px 4px 12px; min-height: 40px; }
+.override-chip-lbl { font-size: 12.5px; font-weight: bold; color: #FFFFFF; }
+.override-block-chip switch.override-block-switch { background-color: #6C7886; border: 1px solid rgba(255, 255, 255, 0.22); min-width: 36px; min-height: 20px; }
+.override-block-chip switch.override-block-switch:hover { background-color: #7A8796; }
+.override-block-chip switch.override-block-switch:checked { background-color: #5EA36E; border-color: rgba(255, 255, 255, 0.25); }
 button.btn-repair { background-color: #B87B3B; border: 1px solid #201C30; border-radius: 8px; padding: 4px 12px; }
 button.eye-btn-closed { background-color: #527B5C; border: 1px solid #201C30; border-radius: 6px; }
 button.eye-btn-open { background-color: #923D4D; border: 1px solid #201C30; border-radius: 6px; }

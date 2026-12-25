@@ -20,6 +20,8 @@ from dekisugi_app.core.overrides import (
     set_override_part_enabled_and_reload,
 )
 from dekisugi_app.core.yaml_config import (
+    _parse_yaml_scalar,
+    _try_get_top_level_scalar_raw,
     extract_external_controller_from_yaml,
     extract_secret_from_yaml,
     get_active_yaml_path,
@@ -34,7 +36,6 @@ from dekisugi_app.core.yaml_merge import (
     extract_top_level_block_raw,
     get_section_template,
     has_effective_override_content,
-    parse_top_level_map,
     try_normalize_controller_input,
     try_normalize_port_input,
 )
@@ -79,11 +80,12 @@ class AdvancedViewMixin:
         self._adv_committed = ("7890", "", "", "127.0.0.1:9090", "")
         self._adv_block_widgets = {}
 
-        root = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        root.set_margin_start(10)
-        root.set_margin_end(10)
+        root = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        root.set_homogeneous(True)
+        root.set_margin_start(12)
+        root.set_margin_end(12)
         root.set_margin_top(6)
-        root.set_margin_bottom(8)
+        root.set_margin_bottom(10)
 
         # ===== Left Column: Ports & Controller =====
         left_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -91,7 +93,11 @@ class AdvancedViewMixin:
         self._adv_left_col = left_col
 
         overlay_ports, content_ports, _ = self._make_card_container("端口与控制接口 / Ports & Controller")
-        content_ports.set_spacing(8)
+        content_ports.set_spacing(12)
+        content_ports.set_margin_start(14)
+        content_ports.set_margin_end(14)
+        content_ports.set_margin_top(14)
+        content_ports.set_margin_bottom(12)
 
         self._adv_entry_mixed = self._adv_add_inline_field(content_ports, "Mixed Port:", "7890")
         self._adv_entry_redir = self._adv_add_inline_field(content_ports, "Redir Port:", "留空沿用基线")
@@ -106,6 +112,7 @@ class AdvancedViewMixin:
 
         btn_row_ports = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         btn_row_ports.set_homogeneous(True)
+        btn_row_ports.set_margin_top(6)
         self._adv_btn_save_ports = self._make_two_line_btn(
             "保存", "Save", "btn-success", self._adv_on_save_ports, "document-save-symbolic"
         )
@@ -119,18 +126,22 @@ class AdvancedViewMixin:
         left_col.pack_start(overlay_ports, True, True, 0)
 
         # ===== Right Column: Top 2x2 Block Overrides + Bottom Network Repair =====
-        right_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        right_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         right_col.set_hexpand(True)
         self._adv_right_col = right_col
 
         # Top Card: 2x2 Block Overrides (dark slate-navy chiclet chips)
         overlay_blocks, content_blocks, _ = self._make_card_container("配置块覆写 / Block Overrides")
+        content_blocks.set_margin_start(14)
+        content_blocks.set_margin_end(14)
+        content_blocks.set_margin_top(14)
+        content_blocks.set_margin_bottom(12)
 
         grid = Gtk.Grid()
-        grid.set_row_spacing(8)
-        grid.set_column_spacing(8)
+        grid.set_row_spacing(10)
+        grid.set_column_spacing(10)
         grid.set_column_homogeneous(True)
-        grid.set_margin_top(4)
+        grid.set_margin_top(0)
 
         for idx, (part, short_title, _zh_title, desc_text) in enumerate(_BLOCK_CARDS_META):
             chip = self._adv_build_block_chip(part, short_title, desc_text)
@@ -142,17 +153,24 @@ class AdvancedViewMixin:
 
         # Bottom Card: Network Repair
         overlay_repair, content_repair, _ = self._make_card_container("网络与连接修复 / Network Repair")
+        content_repair.set_spacing(8)
+        content_repair.set_margin_start(14)
+        content_repair.set_margin_end(14)
+        content_repair.set_margin_top(14)
+        content_repair.set_margin_bottom(12)
         lbl_repair_desc = Gtk.Label(
             label="遇到局域网/手机互联失败、切换异常或代理残留时，一键刷新 DNS、断开旧连接并校准系统代理。\n"
             "Flush DNS, close old connections, and recalibrate proxy when LAN/device sharing or mode switching fails."
         )
         lbl_repair_desc.get_style_context().add_class("field-label-en")
         lbl_repair_desc.set_xalign(0.0)
+        lbl_repair_desc.set_valign(Gtk.Align.CENTER)
         lbl_repair_desc.set_line_wrap(True)
-        lbl_repair_desc.set_margin_top(4)
-        content_repair.pack_start(lbl_repair_desc, False, False, 0)
-
-        content_repair.pack_start(Gtk.Box(), True, True, 0)
+        lbl_repair_desc.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        lbl_repair_desc.set_width_chars(30)
+        lbl_repair_desc.set_max_width_chars(38)
+        lbl_repair_desc.set_margin_top(0)
+        content_repair.pack_start(lbl_repair_desc, True, True, 0)
 
         self._adv_btn_repair = Gtk.Button()
         self._adv_btn_repair.get_style_context().add_class("btn-repair")
@@ -184,9 +202,10 @@ class AdvancedViewMixin:
     def _adv_add_inline_field(self, parent_box, label_text, placeholder=""):
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         lbl = Gtk.Label(label=label_text)
-        lbl.get_style_context().add_class("field-label-zh")
+        lbl.get_style_context().add_class("adv-field-label")
         lbl.set_xalign(0.0)
-        lbl.set_width_chars(12)
+        lbl.set_width_chars(11)
+        lbl.set_size_request(86, -1)
         row.pack_start(lbl, False, False, 0)
 
         entry = Gtk.Entry()
@@ -199,9 +218,10 @@ class AdvancedViewMixin:
     def _adv_make_inline_secret_row(self):
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         lbl = Gtk.Label(label="Secret:")
-        lbl.get_style_context().add_class("field-label-zh")
+        lbl.get_style_context().add_class("adv-field-label")
         lbl.set_xalign(0.0)
-        lbl.set_width_chars(12)
+        lbl.set_width_chars(11)
+        lbl.set_size_request(86, -1)
         row.pack_start(lbl, False, False, 0)
 
         right = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -213,6 +233,8 @@ class AdvancedViewMixin:
         right.pack_start(self._adv_entry_secret, True, True, 0)
 
         self._adv_btn_eye = Gtk.Button()
+        self._adv_btn_eye.set_size_request(32, 28)
+        self._adv_btn_eye.set_valign(Gtk.Align.CENTER)
         self._adv_btn_eye.set_tooltip_text("显示或隐藏 Secret / Toggle visibility")
         self._adv_btn_eye.connect("clicked", self._adv_on_toggle_eye)
         right.pack_end(self._adv_btn_eye, False, False, 0)
@@ -256,6 +278,7 @@ class AdvancedViewMixin:
         sw = Gtk.Switch()
         sw.set_valign(Gtk.Align.CENTER)
         sw.get_style_context().add_class("green-switch")
+        sw.get_style_context().add_class("override-block-switch")
         sw.connect("notify::active", self._adv_on_block_switch, part)
         chip.pack_end(sw, False, False, 0)
 
@@ -282,16 +305,19 @@ class AdvancedViewMixin:
 
             with open(base_path, "r", encoding="utf-8") as f:
                 raw = f.read()
-            m = parse_top_level_map(raw)
-            mixed = m.get_scalar("mixed-port") or m.get_scalar("port")
-            if mixed and mixed.isdigit() and int(mixed) > 0:
+
+            def _read_port(key_name):
+                r = _try_get_top_level_scalar_raw(raw, key_name)
+                if r is None:
+                    return ""
+                val = _parse_yaml_scalar(r).strip()
+                return val if val.isdigit() and int(val) > 0 else ""
+
+            mixed = _read_port("mixed-port") or _read_port("port")
+            if mixed:
                 base_mixed = mixed
-            redir = m.get_scalar("redir-port")
-            if redir and redir.isdigit() and int(redir) > 0:
-                base_redir = redir
-            tproxy = m.get_scalar("tproxy-port")
-            if tproxy and tproxy.isdigit() and int(tproxy) > 0:
-                base_tproxy = tproxy
+            base_redir = _read_port("redir-port")
+            base_tproxy = _read_port("tproxy-port")
             ctrl = extract_external_controller_from_yaml(raw)
             if ctrl:
                 base_ctrl = ctrl
