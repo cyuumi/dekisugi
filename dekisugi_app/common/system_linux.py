@@ -499,9 +499,11 @@ def _list_mihomo_pids(base_dir=BASE_DIR):
                 pass
             if not matched and not exe_matched_other:
                 try:
-                    comm = open(f"/proc/{pid_dir}/comm", "r", encoding="utf-8", errors="ignore").read().strip()
+                    with open(f"/proc/{pid_dir}/comm", "r", encoding="utf-8", errors="ignore") as f_comm:
+                        comm = f_comm.read().strip()
                     if "mihomo" in comm:
-                        cmdline = open(f"/proc/{pid_dir}/cmdline", "rb").read().decode("utf-8", errors="ignore")
+                        with open(f"/proc/{pid_dir}/cmdline", "rb") as f_cmd:
+                            cmdline = f_cmd.read().decode("utf-8", errors="ignore")
                         if expected_root in cmdline or abs_root in cmdline:
                             matched = True
                 except OSError:

@@ -35,8 +35,6 @@ from dekisugi_app.core.yaml_config import (
     update_yaml_secret,
     update_yaml_tun_enable,
 )
-from dekisugi_app.ui.dialogs import CenterMsgBox, _make_bilingual_dialog_btn, attach_dialog_to_parent, draw_vector_badge
-from dekisugi_app.ui.gtk_compat import GLib, Gtk
 
 
 class UpdateInstallMode(IntEnum):
@@ -681,6 +679,9 @@ class UpdateService:
 
     @classmethod
     def check_for_updates(cls, win):
+        from dekisugi_app.ui.dialogs import CenterMsgBox
+        from dekisugi_app.ui.gtk_compat import GLib
+
         win._toast("⏳ Checking for updates...")
 
         def worker():
@@ -777,6 +778,9 @@ class UpdateService:
         panel_name="",
         can_panel=False,
     ):
+        from dekisugi_app.ui.dialogs import _make_bilingual_dialog_btn, attach_dialog_to_parent, draw_vector_badge
+        from dekisugi_app.ui.gtk_compat import Gtk
+
         dlg = Gtk.Dialog(title=f"发现新版本 / New Version {remote_ver}", modal=True)
         dlg.get_style_context().add_class("msgbox-dialog")
         attach_dialog_to_parent(dlg, win)
@@ -871,6 +875,9 @@ class UpdateService:
 
     @classmethod
     def _run_progress_update(cls, win, dl_url, expected_sha, asset_name, panel_only=False):
+        from dekisugi_app.ui.dialogs import CenterMsgBox, _make_bilingual_dialog_btn, attach_dialog_to_parent
+        from dekisugi_app.ui.gtk_compat import GLib, Gtk
+
         dlg = Gtk.Dialog(title="正在更新 / Updating Dekisugi", modal=True)
         dlg.get_style_context().add_class("msgbox-dialog")
         attach_dialog_to_parent(dlg, win)
