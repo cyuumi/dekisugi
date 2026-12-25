@@ -27,6 +27,7 @@ from dekisugi_app.common.constants import (
 )
 from dekisugi_app.common.system_linux import (
     _flush_linux_dns_caches,
+    apply_system_proxy_port,
     check_user_password_set,
     clear_system_proxy_completely,
     detect_linux_tun_conflicts,
@@ -36,6 +37,7 @@ from dekisugi_app.common.system_linux import (
 )
 from dekisugi_app.core.clash_api import _controller_urlopen, _ctrl_api_simple, _query_live_tun_state
 from dekisugi_app.core.compat import check_core_cpu_compatibility, test_yaml_config_with_core
+from dekisugi_app.core.overrides import ensure_legacy_override_migrated, ensure_runtime_config_for_base
 from dekisugi_app.core.lifecycle import (
     _classify_core_stop,
     _mark_intentional_stop,
@@ -54,7 +56,9 @@ from dekisugi_app.core.yaml_config import (
     get_configured_proxy_port,
     is_tun_enabled_in_yaml,
     is_valid_http_url,
+    load_settings_for_base,
     load_settings_global,
+    save_settings_for_base,
     save_subscription_urls_to_yaml,
     update_yaml_tun_enable,
 )
@@ -97,6 +101,7 @@ class DashboardMixin:
             "TunMode": False,
             "GameModeRegistered": False,
             "DesktopShortcutCreated": False,
+            "DisabledOverrides": "",
             "NativeUrl": "",
             "urls": ["", "", ""],
             "OriginalHosts": "hosts:\n  services.googleapis.cn: services.googleapis.com",
@@ -122,8 +127,10 @@ class DashboardMixin:
 
     def _save_settings(self):
         try:
-            with open(self.settings_file, "w", encoding="utf-8") as f:
-                json.dump(self.settings, f, indent=4, ensure_ascii=False)
+            disk = load_settings_for_base(self.base_dir)
+            if "DisabledOverrides" in disk and not self.settings.get("_override_disabled_dirty"):
+                self.settings["DisabledOverrides"] = disk.get("DisabledOverrides", "")
+            save_settings_for_base(self.settings, self.base_dir)
         except Exception as e:
             log_app_error("_save_settings", e)
             print(f"Error saving settings: {e}")
@@ -1360,69 +1367,7 @@ class DashboardMixin:
         if not enable_proxy:
             clear_system_proxy_completely()
             return
-
-        proxy_port = get_configured_proxy_port(self.base_dir)
-        cmd_enable = (
-            f'PROXY_PORT="{proxy_port}"\n'
-            f'NO_PROXY_CSV="{NO_PROXY_CSV}"\n'
-            f'GSETTINGS_IGNORE_HOSTS="{GSETTINGS_IGNORE_HOSTS}"\n'
-        ) + r'''
-if command -v kwriteconfig6 &> /dev/null; then
-    KWRITE_CMD="kwriteconfig6"
-    if command -v qdbus-qt6 &> /dev/null; then QDBUS_CMD="qdbus-qt6"; else QDBUS_CMD="qdbus6"; fi
-    KDED_SRV="org.kde.kded6"
-else
-    KWRITE_CMD="kwriteconfig5"
-    QDBUS_CMD="qdbus"
-    KDED_SRV="org.kde.kded5"
-fi
-
-$KWRITE_CMD --file kioslaverc --group "Proxy Settings" --key ProxyType 1
-$KWRITE_CMD --file kioslaverc --group "Proxy Settings" --key httpProxy "http://127.0.0.1 $PROXY_PORT"
-$KWRITE_CMD --file kioslaverc --group "Proxy Settings" --key httpsProxy "http://127.0.0.1 $PROXY_PORT"
-$KWRITE_CMD --file kioslaverc --group "Proxy Settings" --key socksProxy "socks://127.0.0.1 $PROXY_PORT"
-$KWRITE_CMD --file kioslaverc --group "Proxy Settings" --key NoProxyFor "$NO_PROXY_CSV"
-
-if command -v gsettings &> /dev/null; then
-    gsettings set org.gnome.system.proxy mode 'manual'
-    gsettings set org.gnome.system.proxy.http host '127.0.0.1'
-    gsettings set org.gnome.system.proxy.http port $PROXY_PORT
-    gsettings set org.gnome.system.proxy.https host '127.0.0.1'
-    gsettings set org.gnome.system.proxy.https port $PROXY_PORT
-    gsettings set org.gnome.system.proxy.socks host '127.0.0.1'
-    gsettings set org.gnome.system.proxy.socks port $PROXY_PORT
-    gsettings set org.gnome.system.proxy ignore-hosts "$GSETTINGS_IGNORE_HOSTS"
-fi
-
-$QDBUS_CMD $KDED_SRV /kded ${KDED_SRV}.loadModule proxy || $QDBUS_CMD $KDED_SRV /kded loadModule proxy 2>/dev/null || true
-for QDBUS_BIN in qdbus-qt6 qdbus6 qdbus; do
-    if command -v "$QDBUS_BIN" &>/dev/null; then
-        "$QDBUS_BIN" org.kde.klauncher6 /KIO/Scheduler org.kde.KIO.Scheduler.reparseConfiguration "" 2>/dev/null || \
-        "$QDBUS_BIN" org.kde.kded6 /modules/kioscheduler org.kde.KIO.Scheduler.reparseConfiguration "" 2>/dev/null || true
-    fi
-done
-
-ENV_FILE="$HOME/.dekisugi"
-echo "export http_proxy=\"http://127.0.0.1:$PROXY_PORT\"" > "$ENV_FILE"
-echo "export https_proxy=\"http://127.0.0.1:$PROXY_PORT\"" >> "$ENV_FILE"
-echo "export all_proxy=\"socks5://127.0.0.1:$PROXY_PORT\"" >> "$ENV_FILE"
-echo "export HTTP_PROXY=\"http://127.0.0.1:$PROXY_PORT\"" >> "$ENV_FILE"
-echo "export HTTPS_PROXY=\"http://127.0.0.1:$PROXY_PORT\"" >> "$ENV_FILE"
-echo "export ALL_PROXY=\"socks5://127.0.0.1:$PROXY_PORT\"" >> "$ENV_FILE"
-echo "export no_proxy=\"$NO_PROXY_CSV\"" >> "$ENV_FILE"
-echo "export NO_PROXY=\"$NO_PROXY_CSV\"" >> "$ENV_FILE"
-
-if command -v flatpak &> /dev/null; then
-    flatpak override --user --env=http_proxy="http://127.0.0.1:$PROXY_PORT" --env=https_proxy="http://127.0.0.1:$PROXY_PORT" --env=all_proxy="socks5://127.0.0.1:$PROXY_PORT" --env=no_proxy="$NO_PROXY_CSV" 2>/dev/null || true
-fi
-
-systemctl --user set-environment http_proxy="http://127.0.0.1:$PROXY_PORT" https_proxy="http://127.0.0.1:$PROXY_PORT" all_proxy="socks5://127.0.0.1:$PROXY_PORT" HTTP_PROXY="http://127.0.0.1:$PROXY_PORT" HTTPS_PROXY="http://127.0.0.1:$PROXY_PORT" ALL_PROXY="socks5://127.0.0.1:$PROXY_PORT" no_proxy="$NO_PROXY_CSV" NO_PROXY="$NO_PROXY_CSV" 2>/dev/null || true
-'''
-
-        try:
-            subprocess.run(["bash", "-c", cmd_enable], check=False)
-        except Exception as e:
-            print(f"Error syncing system proxy: {e}")
+        apply_system_proxy_port(get_configured_proxy_port(self.base_dir))
 
 
     def _set_tun_switches_sensitive(self, sensitive: bool):
@@ -1563,12 +1508,20 @@ systemctl --user set-environment http_proxy="http://127.0.0.1:$PROXY_PORT" https
 
     def _sync_clash_hot_reload(self, config_path, timeout=15):
         """Synchronous PUT /configs?force=true against configured controller port & secret (bypassing proxy)."""
+        target_path = config_path
+        if os.path.basename(config_path) in ("config.yaml", "original.yaml"):
+            ensure_legacy_override_migrated(self.base_dir)
+            ok_ov, eff_path, ov_err = ensure_runtime_config_for_base(config_path, self.base_dir)
+            if not ok_ov:
+                return False, ov_err
+            target_path = eff_path
+
         base_url, secret = self.clash_api.get_api_info()
         try:
             with _controller_urlopen(
                 f"{base_url}/configs?force=true",
                 method="PUT",
-                data={"path": config_path},
+                data={"path": target_path},
                 timeout=timeout,
                 secret=secret,
                 base_dir=self.base_dir,
@@ -2158,7 +2111,13 @@ systemctl --user set-environment http_proxy="http://127.0.0.1:$PROXY_PORT" https
         mode = self.settings.get("RunMode", "enhanced")
         config_file = "original.yaml" if mode == "native" else "config.yaml"
         config_path = os.path.join(self.config_dir, config_file)
-        ok, err = test_yaml_config_with_core(self.base_dir, config_path, timeout_sec=12)
+        ensure_legacy_override_migrated(self.base_dir)
+        ok_ov, eff_path, ov_err = ensure_runtime_config_for_base(config_path, self.base_dir)
+        if not ok_ov:
+            GLib.idle_add(lambda: self._toast("❌ Override assembly error"))
+            GLib.idle_add(lambda full_err=ov_err: CenterMsgBox.show_error(self, full_err, title="覆写组装失败 / Override Error"))
+            return False
+        ok, err = test_yaml_config_with_core(self.base_dir, eff_path, timeout_sec=12)
         if not ok:
             first_line = (err or "Unknown config error").splitlines()[0]
             if len(first_line) > 75:

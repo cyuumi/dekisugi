@@ -9,7 +9,10 @@ import urllib.parse
 import urllib.error
 
 from dekisugi_app.common.constants import BASE_DIR, CONFIG_DIR, DEFAULT_TUN_BLOCK, _strip_bom
+from dekisugi_app.core.yaml_merge import has_effective_override_content
 
+BLOCK_OVERRIDE_PARTS = ("dns", "sniffer", "hosts", "rules")
+_SETTINGS_LOCK = threading.Lock()
 _SECRET_CACHE_LOCK = threading.Lock()
 
 
@@ -459,25 +462,119 @@ def update_yaml_external_controller(yaml_content, controller):
     return _update_yaml_top_level_scalar(yaml_content, "external-controller", formatted)
 
 
-def get_active_yaml_path(base_dir=BASE_DIR):
+def invalidate_secret_cache():
+    """Clear the cached controller secret so changes in ports.yaml/runtime.yaml take effect immediately."""
+    with _SECRET_CACHE_LOCK:
+        _SECRET_CACHE.update({"path": "", "mtime_ns": -1, "size": -1, "value": ""})
+
+
+def parse_disabled_overrides_csv(csv_str):
+    """Parse DisabledOverrides CSV, keeping only dns/sniffer/hosts/rules (ignoring ports and unknown tokens)."""
+    result = set()
+    if not csv_str or not str(csv_str).strip():
+        return result
+    for token in re.split(r"[,;\s]+", str(csv_str).strip()):
+        norm = token.strip().lower()
+        if norm in BLOCK_OVERRIDE_PARTS:
+            result.add(norm)
+    return result
+
+
+def format_disabled_overrides_csv(disabled_parts):
+    """Format disabled block override names as canonical ordered CSV: dns,sniffer,hosts,rules."""
+    norm_set = {(p or "").strip().lower() for p in (disabled_parts or ()) if (p or "").strip()}
+    return ",".join(part for part in BLOCK_OVERRIDE_PARTS if part in norm_set)
+
+
+def load_settings_for_base(base_dir=BASE_DIR):
+    """Load config/settings.json for a specific base_dir with defaults filled."""
+    settings_file = os.path.join(base_dir, "config", "settings.json")
+    default_s = {
+        "RunMode": "enhanced",
+        "urls": ["", "", ""],
+        "NativeUrl": "",
+        "TunMode": False,
+        "GameModeRegistered": False,
+        "DesktopShortcutCreated": False,
+        "DisabledOverrides": "",
+        "OriginalUi": "mixed-port: 7890\nredir-port: 7891\ntproxy-port: 1536\nexternal-controller: 127.0.0.1:9090\nexternal-ui-url: \"https://github.com/Zephyruso/zashboard/releases/latest/download/dist.zip\"\nexternal-ui: \"./Web/Zash/\"\nsecret: \"\"\nallow-lan: true",
+        "OriginalTun": DEFAULT_TUN_BLOCK,
+    }
+    with _SETTINGS_LOCK:
+        if os.path.exists(settings_file):
+            try:
+                with open(settings_file, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    default_s.update(data)
+            except Exception:
+                pass
+    return default_s
+
+
+def save_settings_for_base(settings_dict, base_dir=BASE_DIR):
+    """Atomically persist config/settings.json as UTF-8 without BOM under _SETTINGS_LOCK."""
     cfg_dir = os.path.join(base_dir, "config")
-    sp = os.path.join(cfg_dir, "settings.json")
-    mode = "enhanced"
-    if os.path.exists(sp):
-        try:
-            with open(sp, "r", encoding="utf-8") as f:
-                mode = json.load(f).get("RunMode", "enhanced")
-        except Exception:
-            pass
-    return os.path.join(cfg_dir, "original.yaml" if mode == "native" else "config.yaml")
+    os.makedirs(cfg_dir, exist_ok=True)
+    settings_file = os.path.join(cfg_dir, "settings.json")
+    tmp_file = f"{settings_file}.{os.getpid()}.{threading.get_ident()}.tmp"
+    with _SETTINGS_LOCK:
+        with open(tmp_file, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(settings_dict, f, indent=4, ensure_ascii=False)
+            f.write("\n")
+        os.replace(tmp_file, settings_file)
+
+
+def _has_effective_override_file(path):
+    try:
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as f:
+                return has_effective_override_content(f.read())
+    except Exception:
+        pass
+    return False
+
+
+def get_active_yaml_path(base_dir=BASE_DIR):
+    settings = load_settings_for_base(base_dir)
+    mode = str(settings.get("RunMode", "enhanced") or "enhanced").strip().lower()
+    return os.path.join(base_dir, "config", "original.yaml" if mode == "native" else "config.yaml")
+
+
+def get_effective_readable_config_path(base_dir=BASE_DIR):
+    """Return runtime.yaml when active overrides exist for the current mode and runtime.yaml is present; else base YAML."""
+    cfg_dir = os.path.join(base_dir, "config")
+    runtime_path = os.path.join(cfg_dir, "runtime.yaml")
+    try:
+        if os.path.exists(runtime_path):
+            settings = load_settings_for_base(base_dir)
+            mode = str(settings.get("RunMode", "enhanced") or "enhanced").strip().lower()
+            ov_dir = os.path.join(cfg_dir, "overrides")
+            has_ports = _has_effective_override_file(os.path.join(ov_dir, "ports.yaml"))
+            if mode == "native":
+                has_active = has_ports
+            else:
+                disabled = parse_disabled_overrides_csv(settings.get("DisabledOverrides", ""))
+                has_active = (
+                    has_ports
+                    or _has_effective_override_file(os.path.join(ov_dir, "nodes.yaml"))
+                    or any(
+                        part not in disabled and _has_effective_override_file(os.path.join(ov_dir, f"{part}.yaml"))
+                        for part in BLOCK_OVERRIDE_PARTS
+                    )
+                )
+            if has_active:
+                return runtime_path
+    except Exception:
+        pass
+    return get_active_yaml_path(base_dir)
 
 
 def get_configured_secret(base_dir=BASE_DIR):
     try:
-        active_cfg = get_active_yaml_path(base_dir)
+        active_cfg = get_effective_readable_config_path(base_dir)
         if not os.path.exists(active_cfg):
-            with _SECRET_CACHE_LOCK:
-                _SECRET_CACHE.update({"path": "", "mtime_ns": -1, "size": -1, "value": ""})
+            invalidate_secret_cache()
             return ""
         st = os.stat(active_cfg)
         with _SECRET_CACHE_LOCK:
@@ -499,13 +596,20 @@ def get_configured_secret(base_dir=BASE_DIR):
 
 def get_configured_proxy_port(base_dir=BASE_DIR):
     try:
-        active_cfg = get_active_yaml_path(base_dir)
+        active_cfg = get_effective_readable_config_path(base_dir)
         if os.path.exists(active_cfg):
             with open(active_cfg, "r", encoding="utf-8") as f:
                 raw = f.read()
-            m = re.search(r'(?m)^\s*(?:mixed-port|port)\s*:\s*(\d+)', raw)
-            if m:
-                return int(m.group(1))
+            m_mixed = re.search(r'(?m)^\s*mixed-port\s*:\s*(\d+)', raw)
+            if m_mixed:
+                port_val = int(m_mixed.group(1))
+                if 1 <= port_val <= 65535:
+                    return port_val
+            m_port = re.search(r'(?m)^\s*port\s*:\s*(\d+)', raw)
+            if m_port:
+                port_val = int(m_port.group(1))
+                if 1 <= port_val <= 65535:
+                    return port_val
     except Exception:
         pass
     return 7890
@@ -513,7 +617,7 @@ def get_configured_proxy_port(base_dir=BASE_DIR):
 
 def get_configured_controller_port(base_dir=BASE_DIR):
     try:
-        active_cfg = get_active_yaml_path(base_dir)
+        active_cfg = get_effective_readable_config_path(base_dir)
         if os.path.exists(active_cfg):
             with open(active_cfg, "r", encoding="utf-8") as f:
                 raw = f.read()
@@ -537,7 +641,7 @@ def get_active_webui_url(base_dir=BASE_DIR):
 
 def _is_tun_enabled_in_active_yaml(base_dir=BASE_DIR):
     try:
-        p = get_active_yaml_path(base_dir)
+        p = get_effective_readable_config_path(base_dir)
         if os.path.exists(p):
             with open(p, "r", encoding="utf-8") as f:
                 raw = f.read()
@@ -548,23 +652,4 @@ def _is_tun_enabled_in_active_yaml(base_dir=BASE_DIR):
 
 
 def load_settings_global():
-    settings_file = os.path.join(CONFIG_DIR, "settings.json")
-    default_s = {
-        "RunMode": "enhanced",
-        "urls": ["", "", ""],
-        "NativeUrl": "",
-        "TunMode": False,
-        "GameModeRegistered": False,
-        "DesktopShortcutCreated": False,
-        "OriginalUi": "mixed-port: 7890\nredir-port: 7891\ntproxy-port: 1536\nexternal-controller: 127.0.0.1:9090\nexternal-ui-url: \"https://github.com/Zephyruso/zashboard/releases/latest/download/dist.zip\"\nexternal-ui: \"./Web/Zash/\"\nsecret: \"\"\nallow-lan: true",
-        "OriginalTun": DEFAULT_TUN_BLOCK,
-    }
-    if not os.path.exists(settings_file):
-        return default_s
-    try:
-        with open(settings_file, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        default_s.update(data)
-    except Exception:
-        pass
-    return default_s
+    return load_settings_for_base(BASE_DIR)

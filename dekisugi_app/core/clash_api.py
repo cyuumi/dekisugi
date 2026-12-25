@@ -259,15 +259,27 @@ class ClashApiClient:
                 if os.path.exists(settings_file):
                     with open(settings_file, "r", encoding="utf-8") as f:
                         cur_mode = json.load(f).get("RunMode", "native")
-                cfg_file = os.path.join(self.base_dir, "config", "original.yaml" if cur_mode == "native" else "config.yaml")
-                if os.path.exists(cfg_file):
+                cfg_targets = [
+                    os.path.join(self.base_dir, "config", "original.yaml" if cur_mode == "native" else "config.yaml"),
+                    os.path.join(self.base_dir, "config", "runtime.yaml"),
+                ]
+                for cfg_file in cfg_targets:
+                    if not os.path.exists(cfg_file):
+                        continue
                     with open(cfg_file, "r", encoding="utf-8") as f:
                         raw = f.read()
-                    new_raw = re.sub(r'(?m)^\s*mode\s*:\s*.*$', f"mode: {mode}", raw)
+                    if re.search(r'(?m)^[ \t]*mode\s*:', raw):
+                        new_raw = re.sub(r'(?m)^[ \t]*mode\s*:\s*.*$', f"mode: {mode}", raw, count=1)
+                    else:
+                        nl = "\r\n" if "\r\n" in raw else "\n"
+                        new_raw = f"mode: {mode}{nl}" + raw
                     if new_raw != raw:
-                        with open(cfg_file, "w", encoding="utf-8") as f:
+                        tmp_f = f"{cfg_file}.{os.getpid()}.{threading.get_ident()}.tmp"
+                        with open(tmp_f, "w", encoding="utf-8", newline="") as f:
                             f.write(new_raw)
-            except: pass
+                        os.replace(tmp_f, cfg_file)
+            except Exception:
+                pass
             if callback:
                 _glib_idle_add(callback, res is not None)
         threading.Thread(target=worker, daemon=True).start()

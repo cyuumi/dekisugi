@@ -10,7 +10,7 @@ import subprocess
 import sys
 import time
 
-from dekisugi_app.common.constants import BASE_DIR, STOP_SH, _clean_subprocess_env, log_app_error
+from dekisugi_app.common.constants import BASE_DIR, GSETTINGS_IGNORE_HOSTS, NO_PROXY_CSV, STOP_SH, _clean_subprocess_env, log_app_error
 
 def detect_linux_tun_conflicts():
     """Non-destructive check of Linux ip_forward and active concurrent virtual NICs (never modifies sysctl)."""
@@ -104,6 +104,70 @@ def run_user_systemctl(args, check=False, capture_output=True, text=True, timeou
             env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={bus_path}"
     cmd = ["systemctl", "--user"] + list(args)
     return subprocess.run(cmd, check=check, capture_output=capture_output, text=text, env=env, timeout=timeout)
+
+
+def apply_system_proxy_port(proxy_port):
+    """Apply GNOME/KDE/Flatpak/systemd desktop manual proxy pointing to 127.0.0.1:<proxy_port>."""
+    cmd_enable = (
+        f'PROXY_PORT="{int(proxy_port)}"\n'
+        f'NO_PROXY_CSV="{NO_PROXY_CSV}"\n'
+        f'GSETTINGS_IGNORE_HOSTS="{GSETTINGS_IGNORE_HOSTS}"\n'
+    ) + r'''
+if command -v kwriteconfig6 &> /dev/null; then
+    KWRITE_CMD="kwriteconfig6"
+    if command -v qdbus-qt6 &> /dev/null; then QDBUS_CMD="qdbus-qt6"; else QDBUS_CMD="qdbus6"; fi
+    KDED_SRV="org.kde.kded6"
+else
+    KWRITE_CMD="kwriteconfig5"
+    QDBUS_CMD="qdbus"
+    KDED_SRV="org.kde.kded5"
+fi
+
+$KWRITE_CMD --file kioslaverc --group "Proxy Settings" --key ProxyType 1
+$KWRITE_CMD --file kioslaverc --group "Proxy Settings" --key httpProxy "http://127.0.0.1 $PROXY_PORT"
+$KWRITE_CMD --file kioslaverc --group "Proxy Settings" --key httpsProxy "http://127.0.0.1 $PROXY_PORT"
+$KWRITE_CMD --file kioslaverc --group "Proxy Settings" --key socksProxy "socks://127.0.0.1 $PROXY_PORT"
+$KWRITE_CMD --file kioslaverc --group "Proxy Settings" --key NoProxyFor "$NO_PROXY_CSV"
+
+if command -v gsettings &> /dev/null; then
+    gsettings set org.gnome.system.proxy mode 'manual'
+    gsettings set org.gnome.system.proxy.http host '127.0.0.1'
+    gsettings set org.gnome.system.proxy.http port $PROXY_PORT
+    gsettings set org.gnome.system.proxy.https host '127.0.0.1'
+    gsettings set org.gnome.system.proxy.https port $PROXY_PORT
+    gsettings set org.gnome.system.proxy.socks host '127.0.0.1'
+    gsettings set org.gnome.system.proxy.socks port $PROXY_PORT
+    gsettings set org.gnome.system.proxy ignore-hosts "$GSETTINGS_IGNORE_HOSTS"
+fi
+
+$QDBUS_CMD $KDED_SRV /kded ${KDED_SRV}.loadModule proxy || $QDBUS_CMD $KDED_SRV /kded loadModule proxy 2>/dev/null || true
+for QDBUS_BIN in qdbus-qt6 qdbus6 qdbus; do
+    if command -v "$QDBUS_BIN" &>/dev/null; then
+        "$QDBUS_BIN" org.kde.klauncher6 /KIO/Scheduler org.kde.KIO.Scheduler.reparseConfiguration "" 2>/dev/null || \
+        "$QDBUS_BIN" org.kde.kded6 /modules/kioscheduler org.kde.KIO.Scheduler.reparseConfiguration "" 2>/dev/null || true
+    fi
+done
+
+ENV_FILE="$HOME/.dekisugi"
+echo "export http_proxy=\"http://127.0.0.1:$PROXY_PORT\"" > "$ENV_FILE"
+echo "export https_proxy=\"http://127.0.0.1:$PROXY_PORT\"" >> "$ENV_FILE"
+echo "export all_proxy=\"socks5://127.0.0.1:$PROXY_PORT\"" >> "$ENV_FILE"
+echo "export HTTP_PROXY=\"http://127.0.0.1:$PROXY_PORT\"" >> "$ENV_FILE"
+echo "export HTTPS_PROXY=\"http://127.0.0.1:$PROXY_PORT\"" >> "$ENV_FILE"
+echo "export ALL_PROXY=\"socks5://127.0.0.1:$PROXY_PORT\"" >> "$ENV_FILE"
+echo "export no_proxy=\"$NO_PROXY_CSV\"" >> "$ENV_FILE"
+echo "export NO_PROXY=\"$NO_PROXY_CSV\"" >> "$ENV_FILE"
+
+if command -v flatpak &> /dev/null; then
+    flatpak override --user --env=http_proxy="http://127.0.0.1:$PROXY_PORT" --env=https_proxy="http://127.0.0.1:$PROXY_PORT" --env=all_proxy="socks5://127.0.0.1:$PROXY_PORT" --env=no_proxy="$NO_PROXY_CSV" 2>/dev/null || true
+fi
+
+systemctl --user set-environment http_proxy="http://127.0.0.1:$PROXY_PORT" https_proxy="http://127.0.0.1:$PROXY_PORT" all_proxy="socks5://127.0.0.1:$PROXY_PORT" HTTP_PROXY="http://127.0.0.1:$PROXY_PORT" HTTPS_PROXY="http://127.0.0.1:$PROXY_PORT" ALL_PROXY="socks5://127.0.0.1:$PROXY_PORT" no_proxy="$NO_PROXY_CSV" NO_PROXY="$NO_PROXY_CSV" 2>/dev/null || true
+'''
+    try:
+        subprocess.run(["bash", "-c", cmd_enable], check=False)
+    except Exception as e:
+        log_app_error("apply_system_proxy_port", e)
 
 
 def clear_system_proxy_completely():

@@ -33,6 +33,7 @@ from dekisugi_app.common.system_linux import (
 )
 from dekisugi_app.core.clash_api import _ctrl_api_simple, _http_request_with_fallback, _query_live_tun_state
 from dekisugi_app.core.compat import test_yaml_config_with_core
+from dekisugi_app.core.overrides import ensure_legacy_override_migrated, ensure_runtime_config_for_base
 from dekisugi_app.core.yaml_config import (
     _is_tun_enabled_in_active_yaml,
     get_configured_controller_port,
@@ -305,9 +306,17 @@ def start_daemon_global(foreground=False):
 
     bin_path = os.path.join(BASE_DIR, "bin", "mihomo")
     config_path = os.path.join(CONFIG_DIR, config_file)
-    if os.path.exists(bin_path) and os.path.exists(config_path):
-        print(f"[dekisugi] 正在校验配置文件: {config_file}...")
-        ok_cfg, error_msg = test_yaml_config_with_core(BASE_DIR, config_path, timeout_sec=12)
+    ensure_legacy_override_migrated(BASE_DIR)
+    ok_ov, effective_path, ov_err = ensure_runtime_config_for_base(config_path, BASE_DIR)
+    if not ok_ov:
+        print(f"[dekisugi] 覆写配置组装失败: {ov_err}", file=sys.stderr)
+        log_app_error("start_daemon_global.overrides", ov_err)
+        raise RuntimeError(ov_err)
+    effective_file = os.path.basename(effective_path)
+
+    if os.path.exists(bin_path) and os.path.exists(effective_path):
+        print(f"[dekisugi] 正在校验配置文件: {effective_file}...")
+        ok_cfg, error_msg = test_yaml_config_with_core(BASE_DIR, effective_path, timeout_sec=12)
         if not ok_cfg:
             print(f"[dekisugi] 配置文件校验失败: {error_msg}", file=sys.stderr)
             log_app_error("start_daemon_global", error_msg)
@@ -315,11 +324,11 @@ def start_daemon_global(foreground=False):
 
     _clear_intentional_stop()
     if foreground:
-        print(f"[dekisugi] 引擎正在交接给 Mihomo 内核前台运行 (模式: {mode}, 配置: {config_file})！", flush=True)
-        run_embedded_script(START_SH, config_file, detach=False, exec_replace=True)
+        print(f"[dekisugi] 引擎正在交接给 Mihomo 内核前台运行 (模式: {mode}, 配置: {effective_file})！", flush=True)
+        run_embedded_script(START_SH, effective_file, detach=False, exec_replace=True)
         return 0
-    rc = run_embedded_script(START_SH, config_file, detach=True)
-    print(f"[dekisugi] 引擎启动命令已下发 (模式: {mode}, 配置: {config_file}, 前台: {foreground})！")
+    rc = run_embedded_script(START_SH, effective_file, detach=True)
+    print(f"[dekisugi] 引擎启动命令已下发 (模式: {mode}, 配置: {effective_file}, 前台: {foreground})！")
     return rc
 
 
