@@ -364,6 +364,21 @@ def verify_repo_hygiene(root: str) -> None:
                 if mod not in std_mods and mod not in allowed_ext:
                     raise RuntimeError(f"Forbidden external import '{mod}' in {rel}")
 
+    tests_dir = os.path.join(root, "tests")
+    if os.path.isdir(tests_dir):
+        for cur_root, dirs, files in os.walk(tests_dir):
+            dirs[:] = [d for d in dirs if d != "__pycache__"]
+            for fn in sorted(files):
+                if fn.endswith(".py"):
+                    fpath = os.path.join(cur_root, fn)
+                    rel = os.path.relpath(fpath, root).replace("\\", "/")
+                    content = open(fpath, "r", encoding="utf-8", errors="strict").read()
+                    for label, rx in LEAK_PATTERNS:
+                        m = rx.search(content)
+                        if m:
+                            raise RuntimeError(f"Sensitive/leak pattern ({label}) matched in {rel}: {m.group(0)}")
+                    compile(content, fpath, "exec")
+
     subprocess.run(["bash", "-n", os.path.join(root, "Start_Dekisugi.sh")], check=True)
 
     rules_dir = os.path.join(root, "config", "rules")

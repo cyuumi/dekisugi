@@ -34,13 +34,19 @@ __pycache__/
 /config/config.yaml
 /config/original.yaml
 /config/original*.yaml
+/config/overrides/
+/config/override.yaml
+/config/runtime.yaml
 /config/settings.json
+/config/proxy_backup.json
+/config/.last_intentional_stop
 /config/cache.db
 /config/*.db
 /config/log/
 /config/proxies/
 /config/cache/
 /config/*.bak*
+/temp_update/
 /debug/
 
 # ---- Secrets & IDEs ----

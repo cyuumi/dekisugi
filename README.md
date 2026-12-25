@@ -1,6 +1,10 @@
 # Dekisugi for SteamOS & Bazzite Linux
 
+[![CI Hygiene & Automated Tests](https://github.com/cyuumi/dekisugi/actions/workflows/ci.yml/badge.svg)](https://github.com/cyuumi/dekisugi/actions/workflows/ci.yml)
+
 专为 **Steam Deck**、**Bazzite** 及现代 Linux 桌面打造的高性能代理管理与网络加速工具。完美支持原生桌面模式与全屏 GameMode（掌机游戏模式）。
+
+> **双端同构生态**：Windows 原生 C# + Linux/SteamOS Gamescope 原生 GTK3 双端零依赖绿色轻量方案。如果你同时使用 Windows PC，请访问姐妹项目 [`cyuumi/dekisugiwin`](https://github.com/cyuumi/dekisugiwin)。
 
 ---
 
@@ -101,6 +105,17 @@ Dekisugi 提供两种独立且强大的代理接管模式，用户可根据场�
 
 ---
 
+## ✨ 核心进阶能力（Advanced Capabilities）
+
+- **无损分层覆写引擎**：所有个人定制保存在 `config/overrides/`（`ports.yaml`、`dns.yaml`、`sniffer.yaml`、`hosts.yaml`、`rules.yaml`、`nodes.yaml`），与订阅基底合并生成 `config/runtime.yaml`，更新订阅或升级面板绝不覆盖个人配置，并自动兼容迁移旧版单文件 `override.yaml`。
+- **进阶设置视图（AdvancedView）**：支持自定义 `mixed-port` / `redir-port` / `tproxy-port`、`external-controller` / `secret`（含显隐开关）、2×2 分块覆写面板、原生模式安全锁与一键网络修复；存在自定义节点时主面板同步展示计数胶囊。
+- **Morandi YAML / URI 编辑器**：内置轻量语法高亮编辑器（`MorandiCodeEditor`），支持 `dns` / `sniffer` / `hosts` / `rules` / 单节点校验保存，以及 6×5 地区国旗选择器（`FlagPickerPopover`）。
+- **12 协议解析与 3 态 `Chain-Relay` 链式代理**：支持常见代理 URI、住宅代理简写及容错 YAML 导入；每个自定义节点支持 `直连` / `链式出口（RELAY_EXIT）` / `链式入口（RELAY_ENTRY）` 三态角色并自动组装 `Chain-Relay` 代理组（内部元数据绝不泄露到 `runtime.yaml`）。
+- **29 国离线 Cairo 国旗矢量渲染**：内置 29 个国家/地区国旗与地球直连图标的本地矢量绘制，离线优先、零远程抓图，无网络环境下同样清晰锐利。
+- **SHA-256 Fail-Closed 自更新与轻量 `_panel.tar.gz` 更新**：支持 TLS 1.2+、多路线故障切换与低速自动切线、取消下载、ELF 校验、`.new`/`.old` 原子替换回滚与写排除保护（严格保护 `config.yaml`、`settings.json` 与 `overrides/`）。
+
+---
+
 ## 🛠 常用命令与故障排查
 
 - **查看后台核心服务状态**：
@@ -114,4 +129,8 @@ Dekisugi 提供两种独立且强大的代理接管模式，用户可根据场�
 - **手动彻底复位系统网络直连**：
   ```bash
   python3 dekisugi.py --stop
+  ```
+- **运行零依赖自动化测试套件**：
+  ```bash
+  python3 -m unittest discover -s tests -v
   ```

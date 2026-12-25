@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Aligned with `cyuumi/dekisugiwin v1.0.3` (`L-23`–`L-34`):
+
+### Added
+- **Non-destructive Overrides Engine & `runtime.yaml` (`L-23`, `L-26`, `L-30`)**:
+  - Split user customizations into `config/overrides/{ports,dns,sniffer,hosts,rules,nodes}.yaml` assembled non-destructively into `config/runtime.yaml` while preserving anchors and LF line endings.
+  - Added automatic migration from legacy single-file `config/override.yaml` and synced 38 binary `.mrs` rule sets; pinned `Mihomo Meta v1.19.34` as default stable core in release packaging.
+  - Added 12-protocol URI parser, residential proxy shorthand, forgiving YAML importer (fenced/tab/drag-aligned/flow-map/type-first), and 3-state `Chain-Relay` role assembly (`DIRECT` / `RELAY_EXIT` / `RELAY_ENTRY`) with metadata stripping.
+- **AdvancedView, Morandi YAML Editor & Offline Cairo Flags (`L-24`, `L-25`, `L-27`, `L-32`)**:
+  - Added `AdvancedViewMixin` with port/controller/secret controls (`EyeToggle`), 2×2 dark slate-navy block override cards, native-mode lock, Repair Network action, left-aligned toast feedback, and custom-node count pill badge on the main panel.
+  - Added `yaml_highlighter.py`, `MorandiCodeEditor`, 6×5 `FlagPickerPopover`, `YamlEditorDialog`, and 3-state `CustomNodesDialog` with responsive column layout.
+  - Added 29-country offline Cairo vector flags plus globe icon in `flags.py` with offline-first zero-remote-fetch `BadgeWidget` rendering.
+- **Automated Test Suite, Repository Hygiene & CI (`L-31`, `L-33`, `L-34`)**:
+  - Added zero-pip `unittest`/`pytest`-compatible test suite (`tests/test_overrides_and_nodes.py` covering `C1`–`C15` and `tests/test_security_hardening.py` covering `P0-1`–`P2-3`, headless zero-GTK isolation, and offline `--panel-only` packaging).
+  - Added `.gitattributes` (LF enforcement + binary rules), expanded `.gitignore` for overrides/runtime/backups, extended `package_release.py --check-only` to scan `tests/`, and added minimal-permission `.github/workflows/ci.yml`.
+  - Updated `README.md` with CI badge, `cyuumi/dekisugiwin` dual-repo cross-link, advanced capabilities overview, and test command.
+
+### Security & Reliability
+- **Hardened Self-Updater & Lightweight `_panel.tar.gz` (`L-28`)**:
+  - Enforced TLS 1.2+, Fail-Closed SHA-256 verification, ELF header validation, `.new`/`.old` atomic rollback, write-exclusion protecting user configs and `overrides/`, dynamic `mixed-port` probing, 4/2/1 multi-route failover with slow-speed switch, download cancelation, shell-free `--restart-wait`, and `run_startup_auto_heal_cleanup`.
+  - Added `--panel-only` packaging and `PanelTar` release workflow integration.
+- **Path Guards, FD Isolation & Transactional Proxy Restore (`L-29`)**:
+  - Added `resolve_safe_provider_dest_path` (blocks traversal, absolute/UNC/drive paths, sibling-prefix bypass, symlink escapes, and core/override targets).
+  - Added `resolve_system_tool`, timeout-safe dual-pipe `run_system_command_capture`, `start_process_with_log_fd` (`close_fds` + `pass_fds`), path-scoped `_list_mihomo_pids`, `terminate_process_with_confirm`, transactional external system proxy restore, thread-safe `ProxyPreloadCache`, and explicit `core_stopped` nodes state.
+
 ## [1.0.0] - 2026-12-18
 
 ### ✨ Highlights / 核心亮点

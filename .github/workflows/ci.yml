@@ -1,0 +1,104 @@
+name: CI Hygiene & Automated Tests
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-and-test:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      MIHOMO_TAG: v1.19.34
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run repository hygiene, AST, import whitelist & leak checks
+        run: python3 .github/scripts/package_release.py --check-only
+
+      - name: Fetch SHA-256 verified stable Mihomo core for mihomo -t tests
+        run: |
+          python3 - <<'PY'
+          import gzip
+          import hashlib
+          import json
+          import os
+          import re
+          import shutil
+          import urllib.request
+
+          tag = os.environ["MIHOMO_TAG"]
+          repo = "MetaCubeX/mihomo"
+          asset_name = f"mihomo-linux-amd64-{tag}.gz"
+          api_url = f"https://api.github.com/repos/{repo}/releases/tags/{tag}"
+
+          req = urllib.request.Request(api_url)
+          req.add_header("Accept", "application/vnd.github+json")
+          req.add_header("User-Agent", "dekisugi-ci")
+          tok = (os.environ.get("GH_TOKEN") or "").strip()
+          if tok:
+              req.add_header("Authorization", f"Bearer {tok}")
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              rel = json.loads(resp.read().decode("utf-8"))
+
+          asset = next((a for a in (rel.get("assets") or []) if a.get("name") == asset_name), None)
+          if asset is None:
+              raise SystemExit(f"Asset {asset_name} not found in {repo}@{tag}")
+
+          digest = str(asset.get("digest") or "").strip().lower()
+          m = re.fullmatch(r"sha256:([0-9a-f]{64})", digest)
+          if not m:
+              raise SystemExit(f"Missing or invalid official SHA-256 digest for {asset_name}: {digest!r}")
+          expected_sha = m.group(1)
+
+          out_dir = os.path.join(os.environ["RUNNER_TEMP"], "ci_mihomo")
+          os.makedirs(out_dir, exist_ok=True)
+          gz_path = os.path.join(out_dir, asset_name)
+          bin_path = os.path.join(out_dir, "mihomo")
+
+          dl_req = urllib.request.Request(asset["browser_download_url"])
+          dl_req.add_header("Accept", "application/octet-stream")
+          dl_req.add_header("User-Agent", "dekisugi-ci")
+          with urllib.request.urlopen(dl_req, timeout=60) as resp, open(gz_path, "wb") as out_f:
+              shutil.copyfileobj(resp, out_f)
+
+          h = hashlib.sha256()
+          with open(gz_path, "rb") as f:
+              while True:
+                  chunk = f.read(1024 * 1024)
+                  if not chunk:
+                      break
+                  h.update(chunk)
+          actual_sha = h.hexdigest().lower()
+          if actual_sha != expected_sha:
+              raise SystemExit(f"SHA-256 mismatch for {asset_name}: expected={expected_sha} actual={actual_sha}")
+
+          with gzip.open(gz_path, "rb") as gzf, open(bin_path, "wb") as bf:
+              shutil.copyfileobj(gzf, bf)
+          os.chmod(bin_path, 0o755)
+          print(f"Verified Mihomo core ready: {bin_path} (sha256={actual_sha})")
+          PY
+
+      - name: Run zero-pip automated unit & mihomo -t test suite
+        env:
+          DEKISUGI_MIHOMO_BIN: ${{ runner.temp }}/ci_mihomo/mihomo
+          DEKISUGI_REQUIRE_MIHOMO: "1"
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Smoke-build offline panel-only update archive
+        run: python3 .github/scripts/package_release.py --panel-only --version v1.0.3 --out-dir "${RUNNER_TEMP}/dist"
