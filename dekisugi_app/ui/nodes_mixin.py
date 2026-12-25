@@ -102,6 +102,7 @@ class NodesViewMixin:
         if cur and cur in all_w and cur not in (
             getattr(self, 'btn_nav_panel', None),
             getattr(self, 'btn_nav_nodes', None),
+            getattr(self, 'btn_nav_advanced', None),
             getattr(self, 'btn_nav_webui', None),
             getattr(self, 'btn_nav_update', None),
             getattr(self, 'btn_tab_groups', None),
@@ -155,6 +156,8 @@ class NodesViewMixin:
             self.btn_nav_panel.set_active_state(False)
         if hasattr(self, 'btn_nav_nodes') and self.btn_nav_nodes:
             self.btn_nav_nodes.set_active_state(True)
+        if hasattr(self, 'btn_nav_advanced') and self.btn_nav_advanced:
+            self.btn_nav_advanced.set_active_state(False)
         self.view_stack.set_visible_child_name("nodes")
         if hasattr(self, 'nodes_view'):
             self.nodes_view.show_all()

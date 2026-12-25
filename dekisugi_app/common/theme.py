@@ -1484,6 +1484,477 @@ progressbar.update-progress-bar progress {
 .card-status-en {
     font-size: 10px;
 }
+
+/* === Phase 2 (L-24/L-25/L-27): Custom Nodes / Advanced View / Morandi Editor === */
+.btn-custom-nodes {
+    background-image: none;
+    background-color: #527B5C;
+    border: 1px solid #201C30;
+    border-radius: 8px;
+    padding: 4px 12px;
+    min-height: 28px;
+    margin: 0px 2px 2px 0px;
+    box-shadow: 2px 2px 0px #201C30;
+    transition: all 80ms ease;
+}
+.btn-custom-nodes:hover {
+    background-color: #44694D;
+}
+.btn-custom-nodes:active {
+    background-color: #44694D;
+    margin: 2px 0px 0px 2px;
+    box-shadow: none;
+}
+.btn-custom-nodes label {
+    color: #FFFFFF;
+}
+.btn-custom-nodes .custom-btn-zh {
+    font-size: 12px;
+    font-weight: bold;
+    color: #FFFFFF;
+}
+.btn-custom-nodes .custom-btn-en {
+    font-size: 10px;
+    color: rgba(255, 255, 255, 0.84);
+}
+.custom-count-badge {
+    background-color: #FFFFFF;
+    border: none;
+    border-radius: 99px;
+    padding: 1px 6px;
+    min-width: 18px;
+    font-size: 11px;
+    font-weight: bold;
+    color: #2E5238;
+}
+.btn-custom-nodes:disabled {
+    background-color: #D1D5DB;
+    border-color: #A0A5AF;
+    box-shadow: 2px 2px 0px rgba(32, 28, 48, 0.24);
+    opacity: 0.9;
+}
+.btn-custom-nodes:disabled label,
+.btn-custom-nodes:disabled .custom-btn-zh,
+.btn-custom-nodes:disabled .custom-btn-en,
+.btn-custom-nodes:disabled .custom-count-badge {
+    color: #8A919B;
+    background-color: rgba(255, 255, 255, 0.45);
+    border-color: #C2C6CC;
+}
+
+button.btn-repair {
+    background-image: none;
+    background-color: #B87B3B;
+    border: 1px solid #201C30;
+    border-radius: 8px;
+    padding: 4px 12px;
+    min-height: 28px;
+    margin: 0px 2px 2px 0px;
+    box-shadow: 2px 2px 0px #201C30;
+    transition: all 80ms ease;
+}
+button.btn-repair:hover {
+    background-color: #A56C2F;
+}
+button.btn-repair:active {
+    background-color: #935D25;
+    margin: 2px 0px 0px 2px;
+    box-shadow: none;
+}
+button.btn-repair label,
+button.btn-repair image {
+    color: #FFFFFF;
+}
+
+button.eye-btn-closed {
+    background-image: none;
+    background-color: #527B5C;
+    border: 1px solid #201C30;
+    border-radius: 6px;
+    min-width: 30px;
+    min-height: 26px;
+    padding: 0px 6px;
+    margin: 0px 2px 2px 0px;
+    box-shadow: 2px 2px 0px #201C30;
+    transition: all 80ms ease;
+}
+button.eye-btn-closed:hover {
+    background-color: #44694D;
+}
+button.eye-btn-closed:active {
+    background-color: #44694D;
+    margin: 2px 0px 0px 2px;
+    box-shadow: none;
+}
+button.eye-btn-open {
+    background-image: none;
+    background-color: #923D4D;
+    border: 1px solid #201C30;
+    border-radius: 6px;
+    min-width: 30px;
+    min-height: 26px;
+    padding: 0px 6px;
+    margin: 0px 2px 2px 0px;
+    box-shadow: 2px 2px 0px #201C30;
+    transition: all 80ms ease;
+}
+button.eye-btn-open:hover {
+    background-color: #7D3241;
+}
+button.eye-btn-open:active {
+    background-color: #7D3241;
+    margin: 2px 0px 0px 2px;
+    box-shadow: none;
+}
+
+.override-block-chip {
+    background-color: #465463;
+    border: 1px solid #201C30;
+    border-radius: 8px;
+    padding: 6px 12px;
+    min-height: 42px;
+    margin: 0px 2px 2px 0px;
+    box-shadow: 2px 2px 0px #201C30;
+    transition: all 100ms ease;
+}
+.override-block-chip:hover {
+    background-color: #3A4755;
+}
+.override-block-chip-disabled {
+    background-color: #D1D5DB;
+    border-color: #A0A5AF;
+    box-shadow: 2px 2px 0px rgba(32, 28, 48, 0.24);
+    opacity: 0.72;
+}
+.override-chip-open-btn {
+    background: transparent;
+    border: none;
+    padding: 0px;
+    box-shadow: none;
+}
+.override-chip-open-btn:hover {
+    background: transparent;
+}
+.override-chip-lbl {
+    font-size: 13px;
+    font-weight: bold;
+    color: #FFFFFF;
+}
+.override-block-chip-disabled .override-chip-lbl {
+    color: #7A8088;
+}
+
+.override-block-card {
+    background-color: #FFFFFF;
+    border: 1px solid #D8D4C8;
+    border-radius: 10px;
+    padding: 9px 11px;
+    transition: all 120ms ease;
+}
+.override-block-card:hover {
+    border-color: #923D4D;
+    background-color: #FCFBF9;
+}
+.override-block-card-paused {
+    background-color: #F4F1EA;
+    border-color: #DFDBD0;
+}
+.override-block-card-disabled {
+    background-color: #F1EFEA;
+    opacity: 0.65;
+}
+.override-card-btn {
+    background: transparent;
+    border: none;
+    padding: 0px;
+    box-shadow: none;
+}
+.override-card-btn:hover {
+    background: transparent;
+}
+.override-card-title-zh {
+    font-size: 13px;
+    font-weight: bold;
+    color: #22272D;
+}
+.override-card-title-en {
+    font-size: 10px;
+    color: #636A72;
+}
+.override-card-sub {
+    font-size: 10px;
+    color: #7D776E;
+}
+.override-status-pill {
+    border-radius: 99px;
+    padding: 1px 7px;
+    font-size: 10px;
+    font-weight: bold;
+}
+.override-status-on {
+    background-color: #E7F3EA;
+    color: #2E6A42;
+    border: 1px solid #B8D7C0;
+}
+.override-status-off {
+    background-color: #EFECE5;
+    color: #767B82;
+    border: 1px solid #D8D4C8;
+}
+.override-status-paused {
+    background-color: #F9ECEF;
+    color: #923D4D;
+    border: 1px solid #E2C0C8;
+}
+
+switch.green-switch:checked {
+    background-color: #527B5C;
+    border-color: #3F6146;
+}
+switch.green-switch:disabled,
+switch.green-switch:disabled:checked {
+    background-color: #E2DFD6;
+    border-color: #D2CEC2;
+    opacity: 0.6;
+}
+
+.morandi-dialog {
+    background-color: #F7F5F0;
+}
+.editor-header-title {
+    font-size: 14px;
+    font-weight: bold;
+    color: #22272D;
+}
+.editor-header-hint {
+    font-size: 11px;
+    color: #636A72;
+}
+.code-editor-shell {
+    background-color: #FFFFFF;
+    border: 1px solid #D8D4C8;
+    border-radius: 6px;
+}
+.code-editor-view,
+.code-editor-view text {
+    background-color: #FFFFFF;
+    color: #2D3339;
+    font-family: "JetBrains Mono", "Cascadia Mono", "Fira Code", "Noto Sans Mono", "DejaVu Sans Mono", monospace;
+    font-size: 13px;
+}
+.code-editor-placeholder {
+    color: #999DA4;
+    font-family: "Noto Sans Mono", "DejaVu Sans Mono", "Noto Sans CJK SC", monospace;
+    font-size: 11px;
+    padding: 8px 10px;
+}
+.editor-status-bar {
+    padding: 2px 2px 0px 2px;
+}
+.editor-status-msg {
+    font-size: 11px;
+    font-weight: 600;
+}
+.editor-status-ok {
+    color: #2E6A42;
+}
+.editor-status-error {
+    color: #923D4D;
+}
+.editor-status-pos {
+    font-size: 11px;
+    font-family: monospace;
+    color: #636A72;
+}
+
+popover.flag-picker-popover {
+    background-color: #FAF8F5;
+    border: 1px solid #D8D4C8;
+    border-radius: 8px;
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.14);
+}
+.flag-picker-title {
+    font-size: 12px;
+    font-weight: bold;
+    color: #22272D;
+}
+.flag-picker-footer {
+    font-size: 11px;
+    color: #636A72;
+}
+button.flag-picker-cell {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 4px;
+    min-width: 34px;
+    min-height: 34px;
+}
+button.flag-picker-cell:hover,
+button.flag-picker-cell:focus {
+    background-color: #EAE5DA;
+    border-color: #D8D4C8;
+}
+
+.custom-import-card {
+    background-color: #FFFFFF;
+    border: 1px solid #D8D4C8;
+    border-radius: 10px;
+    padding: 10px;
+}
+.role-seg-box {
+    background-color: #F4F1EA;
+    border: 1px solid #D4CFBF;
+    border-radius: 6px;
+    padding: 2px;
+}
+button.role-seg-btn {
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    border-radius: 4px;
+    padding: 3px 9px;
+    min-height: 22px;
+    font-size: 11px;
+    font-weight: bold;
+    color: #5D636A;
+}
+button.role-seg-btn:hover {
+    background-color: #EAE5DA;
+}
+button.role-seg-btn.role-seg-active {
+    background-image: linear-gradient(to bottom, #8B3647, #9B4052);
+    background-color: #923D4D;
+    color: #FFFFFF;
+}
+button.role-seg-btn.role-seg-active label {
+    color: #FFFFFF;
+}
+.custom-stats-lbl {
+    font-size: 12px;
+    font-weight: bold;
+    color: #923D4D;
+}
+button.custom-card-action-btn {
+    min-height: 24px;
+    padding: 2px 8px;
+    border-radius: 6px;
+}
+button.custom-card-action-btn label {
+    font-size: 11px;
+    font-weight: bold;
+}
+.custom-empty-zh {
+    font-size: 14px;
+    font-weight: bold;
+    color: #5D636A;
+}
+.custom-empty-en {
+    font-size: 11px;
+    color: #888D94;
+}
+.custom-cards-scroll {
+    background-color: transparent;
+}
+frame.custom-node-card {
+    background-color: #FFFFFF;
+    border: 1px solid #D8D4C8;
+    border-radius: 9px;
+}
+frame.custom-node-card-disabled {
+    background-color: #F2EFE9;
+    opacity: 0.72;
+}
+.custom-node-name {
+    font-size: 12px;
+    font-weight: bold;
+    color: #22272D;
+}
+.custom-node-sub {
+    font-size: 10px;
+    color: #6E747C;
+}
+button.role-pill-btn {
+    border-radius: 10px;
+    padding: 2px 8px;
+    min-height: 20px;
+    border: 1px solid #D8D4C8;
+}
+.role-pill-lbl {
+    font-size: 10px;
+    font-weight: bold;
+}
+button.role-pill-direct {
+    background-color: #F2F3F5;
+    border-color: #D2D6DC;
+}
+button.role-pill-direct .role-pill-lbl {
+    color: #545B64;
+}
+button.role-pill-entry {
+    background-color: #EBF2F8;
+    border-color: #BCD0E4;
+}
+button.role-pill-entry .role-pill-lbl {
+    color: #2B5B84;
+}
+button.role-pill-exit {
+    background-color: #F9ECEF;
+    border-color: #E2C0C8;
+}
+button.role-pill-exit .role-pill-lbl {
+    color: #923D4D;
+}
+button.udp-pill-btn {
+    border-radius: 8px;
+    padding: 1px 7px;
+    min-height: 20px;
+    font-size: 10px;
+    font-weight: bold;
+}
+button.udp-pill-on {
+    background-color: #E7F3EA;
+    border: 1px solid #B8D7C0;
+    color: #2E6A42;
+}
+button.udp-pill-on label {
+    color: #2E6A42;
+}
+button.udp-pill-off {
+    background-color: #EFECE5;
+    border: 1px solid #D8D4C8;
+    color: #888D94;
+}
+button.udp-pill-off label {
+    color: #888D94;
+}
+button.node-card-edit-btn {
+    background-color: #F4F1EA;
+    border: 1px solid #D8D4C8;
+    border-radius: 6px;
+    padding: 2px 7px;
+    min-height: 20px;
+    font-size: 10px;
+    font-weight: 600;
+    color: #465463;
+}
+button.node-card-edit-btn:hover {
+    background-color: #EAE5DA;
+}
+button.node-card-del-btn {
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 2px 7px;
+    min-height: 20px;
+    font-size: 11px;
+    font-weight: bold;
+    color: #923D4D;
+}
+button.node-card-del-btn:hover {
+    background-color: #F9ECEF;
+    border-color: #E2C0C8;
+}
 """
 
 
@@ -2697,6 +3168,68 @@ button.msgbox-btn-cancel {
 button.msgbox-btn-cancel:hover {
     background-color: #C78744;
 }
+
+/* === Shared Modal & Phase 2 Dialog Styles in GameMode === */
+.morandi-dialog {
+    background-color: #F7F5F0;
+}
+.morandi-dialog .editor-header-title {
+    font-size: 14px;
+    font-weight: bold;
+    color: #22272D;
+}
+.morandi-dialog .editor-header-hint,
+.morandi-dialog .field-label-zh,
+.morandi-dialog .field-label-en {
+    color: #465463;
+}
+.code-editor-shell {
+    background-color: #FFFFFF;
+    border: 1px solid #D8D4C8;
+    border-radius: 6px;
+}
+.code-editor-view,
+.code-editor-view text {
+    background-color: #FFFFFF;
+    color: #2D3339;
+    font-family: "JetBrains Mono", "Cascadia Mono", "Fira Code", "Noto Sans Mono", "DejaVu Sans Mono", monospace;
+    font-size: 13px;
+}
+.code-editor-placeholder {
+    color: #999DA4;
+    font-family: "Noto Sans Mono", "DejaVu Sans Mono", "Noto Sans CJK SC", monospace;
+    font-size: 11px;
+    padding: 8px 10px;
+}
+.editor-status-msg { font-size: 11px; font-weight: 600; }
+.editor-status-ok { color: #2E6A42; }
+.editor-status-error { color: #923D4D; }
+.editor-status-pos { font-size: 11px; font-family: monospace; color: #636A72; }
+popover.flag-picker-popover {
+    background-color: #FAF8F5;
+    border: 1px solid #D8D4C8;
+    border-radius: 8px;
+}
+.custom-import-card { background-color: #FFFFFF; border: 1px solid #D8D4C8; border-radius: 10px; padding: 10px; }
+.role-seg-box { background-color: #F4F1EA; border: 1px solid #D4CFBF; border-radius: 6px; padding: 2px; }
+button.role-seg-btn.role-seg-active { background-color: #923D4D; color: #FFFFFF; }
+frame.custom-node-card { background-color: #FFFFFF; border: 1px solid #D8D4C8; border-radius: 9px; }
+.custom-node-name { font-size: 12px; font-weight: bold; color: #22272D; }
+.custom-node-sub { font-size: 10px; color: #6E747C; }
+.custom-stats-lbl { font-size: 12px; font-weight: bold; color: #923D4D; }
+button.role-pill-direct { background-color: #F2F3F5; border-color: #D2D6DC; }
+button.role-pill-entry { background-color: #EBF2F8; border-color: #BCD0E4; }
+button.role-pill-exit { background-color: #F9ECEF; border-color: #E2C0C8; }
+button.udp-pill-on { background-color: #E7F3EA; border: 1px solid #B8D7C0; color: #2E6A42; }
+button.udp-pill-off { background-color: #EFECE5; border: 1px solid #D8D4C8; color: #888D94; }
+.btn-custom-nodes { background-color: #527B5C; border: 1px solid #201C30; border-radius: 8px; padding: 4px 12px; }
+.custom-count-badge { background-color: #FFFFFF; color: #2E5238; border-radius: 99px; padding: 1px 6px; font-weight: bold; }
+.override-block-chip { background-color: #465463; border: 1px solid #201C30; border-radius: 8px; padding: 6px 12px; min-height: 42px; }
+.override-chip-lbl { font-size: 13px; font-weight: bold; color: #FFFFFF; }
+button.btn-repair { background-color: #B87B3B; border: 1px solid #201C30; border-radius: 8px; padding: 4px 12px; }
+button.eye-btn-closed { background-color: #527B5C; border: 1px solid #201C30; border-radius: 6px; }
+button.eye-btn-open { background-color: #923D4D; border: 1px solid #201C30; border-radius: 6px; }
+switch.green-switch:checked { background-color: #527B5C; border-color: #3F6146; }
 """
 
 
@@ -2710,6 +3243,21 @@ SVG_WEBUI = '<svg xmlns="http://www.w3.org/2000/svg" width="21" height="21" view
 
 
 SVG_UPDATE = '<svg xmlns="http://www.w3.org/2000/svg" width="21" height="21" viewBox="0 0 24 24"><path fill="none" stroke="{COLOR}" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 11A8.1 8.1 0 0 0 4.5 9M4 5v4h4m-4 4a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/></svg>'
+
+
+SVG_ADVANCED = '<svg xmlns="http://www.w3.org/2000/svg" width="21" height="21" viewBox="0 0 24 24"><path fill="none" stroke="{COLOR}" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm7.4-1.5a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V20a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H4a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V4a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H20a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>'
+
+
+SVG_LINK = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24"><path fill="none" stroke="{COLOR}" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71m-.75 4.76a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>'
+
+
+SVG_WRENCH = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24"><path fill="none" stroke="{COLOR}" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>'
+
+
+SVG_EYE_OPEN = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24"><path fill="none" stroke="{COLOR}" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3" fill="none" stroke="{COLOR}" stroke-width="2"/></svg>'
+
+
+SVG_EYE_CLOSED = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24"><path fill="none" stroke="{COLOR}" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.94 17.94A10.9 10.9 0 0 1 12 19c-6.5 0-10-7-10-7a18.5 18.5 0 0 1 5.06-5.94M9.9 4.24A10.6 10.6 0 0 1 12 5c6.5 0 10 7 10 7a18.7 18.7 0 0 1-3.16 4.19M14.12 14.12a3 3 0 1 1-4.24-4.24M3 3l18 18"/></svg>'
 
 
 SVG_GAMEPAD = '<svg xmlns="http://www.w3.org/2000/svg" width="21" height="21" viewBox="0 0 24 24"><path fill="none" stroke="{COLOR}" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 12h4m-2-2v4m7-1h.01M18 11h.01M5.5 7h13A3.5 3.5 0 0 1 22 10.5l-1 6A3 3 0 0 1 18 19a2.8 2.8 0 0 1-2.2-1.1l-1.3-1.4h-5l-1.3 1.4A2.8 2.8 0 0 1 6 19a3 3 0 0 1-3-2.5l-1-6A3.5 3.5 0 0 1 5.5 7Z"/></svg>'
@@ -2752,6 +3300,11 @@ BOXED_BTN_ICON_SVGS = {
     "appointment-soon-symbolic": _boxed_btn_svg('<circle cx="10" cy="10" r="4.3" fill="none" stroke="{COLOR}" stroke-width="1.5"/><path fill="none" stroke="{COLOR}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M10 7.5v2.6l1.8 1.1"/>'),
     "software-update-available-symbolic": _boxed_btn_svg('<path fill="{COLOR}" d="M11.0 5.2L6.5 10.8h3.3l-0.8 4.0 4.5-5.6h-3.3z"/>'),
     "application-exit-symbolic": _boxed_btn_svg('<path fill="none" stroke="{COLOR}" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" d="M9.2 6.3H6.8v7.4h2.4M11.3 7.8l2.4 2.2-2.4 2.2M13.5 10H8.8"/>'),
+    "list-add-symbolic": _boxed_btn_svg('<path fill="none" stroke="{COLOR}" stroke-width="1.8" stroke-linecap="round" d="M10 6.2v7.6M6.2 10h7.6"/>'),
+    "document-new-symbolic": _boxed_btn_svg('<path fill="none" stroke="{COLOR}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M7.2 5.8h4.2l2.4 2.4v6.0H7.2zM11.4 5.8v2.4h2.4"/>'),
+    "edit-clear-symbolic": _boxed_btn_svg('<path fill="none" stroke="{COLOR}" stroke-width="1.7" stroke-linecap="round" d="M6.8 6.8l6.4 6.4m0-6.4l-6.4 6.4"/>'),
+    "starred-symbolic": _boxed_btn_svg('<path fill="none" stroke="{COLOR}" stroke-width="1.5" stroke-linejoin="round" d="M10 5.6l1.3 2.7 3.0.4-2.2 2.1.5 3.0-2.6-1.4-2.6 1.4.5-3.0-2.2-2.1 3.0-.4z"/>'),
+    "network-transmit-receive-symbolic": _boxed_btn_svg('<path fill="none" stroke="{COLOR}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M7.5 13.5V6.5m0 0L5.5 8.5m2-2l2 2m3-2v7m0 0l-2-2m2 2l2-2"/>'),
 }
 
 

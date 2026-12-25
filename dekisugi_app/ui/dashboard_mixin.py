@@ -37,7 +37,12 @@ from dekisugi_app.common.system_linux import (
 )
 from dekisugi_app.core.clash_api import _controller_urlopen, _ctrl_api_simple, _query_live_tun_state
 from dekisugi_app.core.compat import check_core_cpu_compatibility, test_yaml_config_with_core
-from dekisugi_app.core.overrides import ensure_legacy_override_migrated, ensure_runtime_config_for_base
+from dekisugi_app.core.overrides import (
+    ensure_legacy_override_migrated,
+    ensure_runtime_config_for_base,
+    get_custom_nodes_summary,
+)
+from dekisugi_app.common.theme import SVG_LINK
 from dekisugi_app.core.lifecycle import (
     _classify_core_stop,
     _mark_intentional_stop,
@@ -70,9 +75,10 @@ from dekisugi_app.steam.vdf_shortcuts import (
     _sync_existing_steam_shortcut_paths,
     _write_shortcut_directly_to_vdf,
 )
+from dekisugi_app.ui.custom_nodes_dialog import CustomNodesDialog
 from dekisugi_app.ui.dialogs import CenterMsgBox, CodeEditorDialog, show_password_required_dialog
 from dekisugi_app.ui.gtk_compat import GLib, Gio, Gtk
-from dekisugi_app.ui.widgets import NodeBubbleToolTip, make_boxed_btn_image, set_boxed_btn_image
+from dekisugi_app.ui.widgets import NodeBubbleToolTip, make_boxed_btn_image, render_svg_surface, set_boxed_btn_image
 
 class DashboardMixin:
     def _read_enhanced_urls_from_config(self):
@@ -209,6 +215,8 @@ class DashboardMixin:
                     self._apply_disk_url_to_entry(getattr(self, "gm_native_entry", None), nat_url, -1, force_overwrite)
                 except Exception:
                     pass
+            if hasattr(self, "refresh_custom_nodes_entry_state"):
+                self.refresh_custom_nodes_entry_state()
         except Exception as e:
             log_app_error("_sync_all_files_from_disk", e)
 
@@ -439,7 +447,14 @@ class DashboardMixin:
             lbl_en_f.set_xalign(0.0)
             lbl_box.pack_start(lbl_zh, False, False, 0)
             lbl_box.pack_start(lbl_en_f, False, False, 0)
-            row.pack_start(lbl_box, False, False, 0)
+            if idx == 0:
+                hdr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                hdr_row.pack_start(lbl_box, True, True, 0)
+                self.btn_custom_nodes = self._build_custom_nodes_btn()
+                hdr_row.pack_end(self.btn_custom_nodes, False, False, 0)
+                row.pack_start(hdr_row, False, False, 0)
+            else:
+                row.pack_start(lbl_box, False, False, 0)
 
             entry = Gtk.Entry()
             entry.set_placeholder_text(placeholder)
@@ -469,8 +484,80 @@ class DashboardMixin:
         row_btn.pack_start(self.btn_restore, False, False, 0)
         content.pack_start(row_btn, False, False, 0)
 
+        self.refresh_custom_nodes_entry_state()
         col.pack_start(overlay, True, True, 0)
         return col
+
+
+    def _build_custom_nodes_btn(self):
+        btn = Gtk.Button()
+        btn.get_style_context().add_class("btn-custom-nodes")
+        btn.set_valign(Gtk.Align.CENTER)
+        inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        surf = render_svg_surface(SVG_LINK, "#FFFFFF", 14)
+        if surf is not None:
+            inner.pack_start(Gtk.Image.new_from_surface(surf), False, False, 0)
+        lbl = Gtk.Label(label="自定义 / Custom")
+        lbl.get_style_context().add_class("custom-btn-zh")
+        inner.pack_start(lbl, False, False, 0)
+
+        self.lbl_custom_count = Gtk.Label(label="0")
+        self.lbl_custom_count.get_style_context().add_class("custom-count-badge")
+        self.lbl_custom_count.set_valign(Gtk.Align.CENTER)
+        inner.pack_end(self.lbl_custom_count, False, False, 0)
+
+        btn.add(inner)
+        btn.set_tooltip_text("管理自定义单节点与三态 Chain-Relay 链式代理")
+        btn.connect("clicked", self._on_open_custom_nodes)
+        return btn
+
+
+    def refresh_custom_nodes_entry_state(self):
+        if not hasattr(self, "btn_custom_nodes") or self.btn_custom_nodes is None:
+            return
+        is_native = self.settings.get("RunMode") == "native"
+        self.btn_custom_nodes.set_sensitive(not is_native)
+        try:
+            enabled_total, enabled_exits = get_custom_nodes_summary(BASE_DIR)
+        except Exception:
+            enabled_total, enabled_exits = (0, 0)
+        if hasattr(self, "lbl_custom_count") and self.lbl_custom_count is not None:
+            self.lbl_custom_count.set_text(str(enabled_total))
+            if enabled_total > 0:
+                self.lbl_custom_count.show()
+            else:
+                self.lbl_custom_count.hide()
+        tip = (
+            "原生模式下已禁用自定义节点 / Disabled in Original Mode"
+            if is_native
+            else f"自定义节点：{enabled_total} 个已启用（其中落地 Exit：{enabled_exits} 个）"
+        )
+        self.btn_custom_nodes.set_tooltip_text(tip)
+
+
+    def _on_open_custom_nodes(self, _btn):
+        if self.settings.get("RunMode") == "native":
+            CenterMsgBox.show_warning(self, "原生模式下已禁用自定义节点，请先切换回增强模式。\nCustom nodes are disabled in Original Mode.")
+            return
+
+        def _after_saved(restarted):
+            self.refresh_custom_nodes_entry_state()
+            if hasattr(self, "refresh_advanced_view"):
+                self.refresh_advanced_view()
+            if self._is_core_running():
+                if hasattr(self, "_load_nodes_data"):
+                    self._load_nodes_data()
+                if hasattr(self, "_request_stale_structure_refresh"):
+                    self._request_stale_structure_refresh()
+            self._toast(
+                "✅ 自定义节点已保存并生效" + ("（内核已重载）" if restarted else ""),
+                allow_system_notify=False,
+            )
+
+        dlg = CustomNodesDialog(self, BASE_DIR, on_saved=_after_saved)
+        dlg.run()
+        dlg.destroy()
+        self.refresh_custom_nodes_entry_state()
 
 
     def _build_right_col(self):
@@ -768,6 +855,11 @@ class DashboardMixin:
             self.enhanced_box.set_opacity(1.0)
             self.native_box.set_sensitive(True)
             self.native_box.set_opacity(1.0)
+
+        if hasattr(self, "refresh_custom_nodes_entry_state"):
+            self.refresh_custom_nodes_entry_state()
+        if hasattr(self, "refresh_advanced_view"):
+            self.refresh_advanced_view()
 
 
     def _set_engine_button_state(self, status):
@@ -2377,6 +2469,9 @@ class DashboardMixin:
 
 
     def _on_edit_hosts(self, btn):
+        if hasattr(self, "_adv_on_open_block_editor"):
+            self._adv_on_open_block_editor("hosts")
+            return
         yaml_file = os.path.join(self.config_dir, "config.yaml")
         initial_text = self._extract_yaml_block(yaml_file, "hosts", "dns")
 
@@ -2406,6 +2501,9 @@ class DashboardMixin:
 
 
     def _on_edit_dns(self, btn):
+        if hasattr(self, "_adv_on_open_block_editor"):
+            self._adv_on_open_block_editor("dns")
+            return
         yaml_file = os.path.join(self.config_dir, "config.yaml")
         initial_text = self._extract_yaml_block(yaml_file, "dns", "proxies")
 

@@ -18,6 +18,11 @@ from dekisugi_app.common.theme import (
 )
 from dekisugi_app.core.clash_api import _http_request_with_fallback
 from dekisugi_app.core.yaml_config import get_configured_proxy_port, is_valid_http_url
+from dekisugi_app.ui.flags import (
+    detect_region_kind,
+    draw_flag_or_globe,
+    is_offline_region_or_globe,
+)
 from dekisugi_app.ui.gtk_compat import (
     GLib,
     Gdk,
@@ -168,38 +173,7 @@ class NodeBadgeEngine:
         cached = cls._DETECT_CACHE.get(key)
         if cached is not None:
             return cached
-        t = (group_type or "").upper()
-        n = (name or "").lower().strip()
-        res = "default"
-        if re.search(r'(?:^|[^a-z])jp(?:[^a-z]|$)', n) or any(x in n for x in ["日本", "japan", "tokyo", "osaka"]): res = "japan"
-        elif re.search(r'(?:^|[^a-z])hk(?:[^a-z]|$)', n) or any(x in n for x in ["香港", "hongkong", "hong kong"]): res = "hongkong"
-        elif re.search(r'(?:^|[^a-z])tw(?:[^a-z]|$)', n) or any(x in n for x in ["台湾", "台北", "taiwan", "taipei"]): res = "taiwan"
-        elif re.search(r'(?:^|[^a-z])sg(?:[^a-z]|$)', n) or any(x in n for x in ["狮城", "新加坡", "singapore"]): res = "singapore"
-        elif re.search(r'(?:^|[^a-z])us(?:[^a-z]|$)', n) or any(x in n for x in ["美国", "united states", "america"]): res = "unitedstates"
-        elif re.search(r'(?:^|[^a-z])kr(?:[^a-z]|$)', n) or any(x in n for x in ["韩国", "首尔", "korea"]): res = "korea"
-        elif re.search(r'(?:^|[^a-z])uk(?:[^a-z]|$)', n) or any(x in n for x in ["英国", "伦敦", "united kingdom"]): res = "unitedkingdom"
-        elif re.search(r'(?:^|[^a-z])de(?:[^a-z]|$)', n) or any(x in n for x in ["德国", "法兰克福", "germany"]): res = "germany"
-        elif re.search(r'(?:^|[^a-z])fr(?:[^a-z]|$)', n) or any(x in n for x in ["法国", "巴黎", "france"]): res = "france"
-        elif re.search(r'(?:^|[^a-z])ca(?:[^a-z]|$)', n) or any(x in n for x in ["加拿大", "canada"]): res = "canada"
-        elif re.search(r'(?:^|[^a-z])au(?:[^a-z]|$)', n) or any(x in n for x in ["澳大利亚", "澳洲", "悉尼", "australia"]): res = "australia"
-        elif "youtube" in n: res = "youtube"
-        elif "telegram" in n or re.search(r'(?:^|[^a-z])tg(?:[^a-z]|$)', n): res = "telegram"
-        elif "github" in n: res = "github"
-        elif "bilibili" in n or "b站" in n: res = "bilibili"
-        elif "twitter" in n or n == "x" or "(x)" in n: res = "twitter"
-        elif "discord" in n: res = "discord"
-        elif "google" in n: res = "google"
-        elif "spotify" in n: res = "spotify"
-        elif "netflix" in n: res = "netflix"
-        elif any(x in n for x in ["free nodes", "福利", "公益", "gift"]): res = "gift"
-        elif re.search(r'(?:^|[^a-z])ai(?:[^a-z]|$)', n) or any(x in n for x in ["openai", "chatgpt", "claude"]): res = "ai"
-        elif any(x in n for x in ["直连", "direct"]) or t == "DIRECT": res = "direct"
-        elif any(x in n for x in ["拒绝", "reject"]) or t == "REJECT": res = "reject"
-        elif any(x in n for x in ["sub update", "订阅更新", "延迟最低", "urltest", "auto", "自动"]) or t == "URLTEST": res = "urltest"
-        elif any(x in n for x in ["负载均衡", "loadbalance", "load-balance"]) or t == "LOADBALANCE": res = "loadbalance"
-        elif any(x in n for x in ["故障转移", "fallback"]) or t == "FALLBACK": res = "fallback"
-        elif any(x in n for x in ["main proxy", "总模式"]) or t == "SELECTOR": res = "selector"
-
+        res = detect_region_kind(name, group_type)
         if len(cls._DETECT_CACHE) < 2048:
             cls._DETECT_CACHE[key] = res
         return res
@@ -248,49 +222,8 @@ def get_badge_pixbuf(kind, size=14):
     cr.clip()
     k = key[0]
 
-    if k == 'japan':
-        cr.set_source_rgb(1.0, 1.0, 1.0); cr.paint()
-        cr.set_source_rgb(0.74, 0.0, 0.18)
-        cr.arc(cx, cy, r * 0.55, 0, 2*math.pi); cr.fill()
-    elif k == 'hongkong':
-        cr.set_source_rgb(0.85, 0.15, 0.11); cr.paint()
-        cr.set_source_rgb(1.0, 1.0, 1.0); cr.set_line_width(1.2)
-        for i in range(5):
-            angle = i * (math.pi * 2 / 5) - math.pi / 2
-            px = cx + math.cos(angle) * (r * 0.6)
-            py = cy + math.sin(angle) * (r * 0.6)
-            cr.move_to(cx, cy); cr.line_to(px, py)
-        cr.stroke()
-        cr.arc(cx, cy, 1.5, 0, 2*math.pi); cr.fill()
-    elif k == 'taiwan':
-        cr.set_source_rgb(0.86, 0.12, 0.18); cr.paint()
-        cr.set_source_rgb(0.0, 0.16, 0.55)
-        cr.rectangle(0, 0, size * 0.55, size * 0.55); cr.fill()
-        cr.set_source_rgb(1.0, 1.0, 1.0)
-        cr.arc(size*0.27, size*0.27, size*0.14, 0, 2*math.pi); cr.fill()
-    elif k == 'singapore':
-        cr.set_source_rgb(0.86, 0.12, 0.18)
-        cr.rectangle(0, 0, size, size/2.0); cr.fill()
-        cr.set_source_rgb(1.0, 1.0, 1.0)
-        cr.rectangle(0, size/2.0, size, size/2.0); cr.fill()
-        cr.arc(size*0.28, size*0.25, size*0.16, 0, 2*math.pi); cr.fill()
-        cr.set_source_rgb(0.86, 0.12, 0.18)
-        cr.arc(size*0.35, size*0.25, size*0.14, 0, 2*math.pi); cr.fill()
-    elif k == 'unitedstates':
-        cr.set_source_rgb(1.0, 1.0, 1.0); cr.paint()
-        cr.set_source_rgb(0.70, 0.13, 0.20)
-        st_h = size / 5.0
-        cr.rectangle(0, 0, size, st_h); cr.fill()
-        cr.rectangle(0, st_h*2, size, st_h); cr.fill()
-        cr.rectangle(0, st_h*4, size, st_h); cr.fill()
-        cr.set_source_rgb(0.24, 0.23, 0.43)
-        cr.rectangle(0, 0, size * 0.52, size * 0.55); cr.fill()
-    elif k == 'korea':
-        cr.set_source_rgb(1.0, 1.0, 1.0); cr.paint()
-        cr.set_source_rgb(0.80, 0.18, 0.23)
-        cr.arc(cx, cy, r * 0.55, math.pi, 2*math.pi); cr.fill()
-        cr.set_source_rgb(0.0, 0.28, 0.63)
-        cr.arc(cx, cy, r * 0.55, 0, math.pi); cr.fill()
+    if draw_flag_or_globe(cr, k, size):
+        pass
     elif k == 'selector':
         cr.set_source_rgb(0.29, 0.42, 0.97); cr.paint()
         cr.set_source_rgb(1.0, 1.0, 1.0)
@@ -331,11 +264,6 @@ def get_badge_pixbuf(kind, size=14):
         cr.set_source_rgb(0.18, 0.16, 0.20); cr.paint()
         cr.set_source_rgb(1.0, 1.0, 1.0)
         cr.arc(cx, cy, r*0.45, 0, 2*math.pi); cr.fill()
-    elif k == 'direct':
-        cr.set_source_rgb(0.09, 0.56, 1.0); cr.paint()
-        cr.set_source_rgb(1.0, 1.0, 1.0)
-        cr.arc(cx, cy, r*0.6, 0, 2*math.pi); cr.set_line_width(1.0); cr.stroke()
-        cr.move_to(2, cy); cr.line_to(size-2, cy); cr.stroke()
     elif k == 'running':
         cr.set_source_rgb(0.32, 0.48, 0.36); cr.paint()
     elif k == 'stopped':
@@ -376,6 +304,7 @@ def get_badge_surface(kind, size=14, scale_factor=None):
 class GroupIconHelper:
     """Async remote SVG/raster group icon downloader & disk/memory cache matching GdiRenderHelpers.GroupIconHelper."""
     _lock = threading.Lock()
+    _MAX_CACHE_ENTRIES = 256
     _mem_cache = {}
     _surface_cache = {}
     _in_flight = set()
@@ -441,6 +370,8 @@ class GroupIconHelper:
                 pb = cls._decode_bytes(raw, size)
                 if pb is not None:
                     with cls._lock:
+                        while len(cls._mem_cache) >= cls._MAX_CACHE_ENTRIES:
+                            cls._mem_cache.pop(next(iter(cls._mem_cache)))
                         cls._mem_cache[key] = pb
                     return pb
             except Exception:
@@ -464,6 +395,8 @@ class GroupIconHelper:
         try:
             surf = Gdk.cairo_surface_create_from_pixbuf(pb, sf, None)
             with cls._lock:
+                while len(cls._surface_cache) >= cls._MAX_CACHE_ENTRIES:
+                    cls._surface_cache.pop(next(iter(cls._surface_cache)))
                 cls._surface_cache[s_key] = surf
             return surf
         except Exception:
@@ -551,6 +484,19 @@ class BadgeWidget(Gtk.Image):
 
     def set_icon(self, kind, icon_url=None, icon_name=None):
         self.kind = kind
+        # Offline-first rule: 29 country flags and classic globe never fetch remote icon URLs
+        if is_offline_region_or_globe(kind):
+            self._icon_url = ""
+            sf = _get_ui_scale_factor(self)
+            surf = get_badge_surface(kind, self.size, sf)
+            if surf is not None:
+                self.set_from_surface(surf)
+            else:
+                pix = get_badge_pixbuf(kind, self.size)
+                if pix:
+                    self.set_from_pixbuf(pix)
+            return
+
         resolved_url = (icon_url or "").strip() or GroupIconHelper.get_url_for_name(icon_name)
         self._icon_url = resolved_url
         sf = _get_ui_scale_factor(self)

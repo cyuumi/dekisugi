@@ -1,0 +1,619 @@
+"""Dekisugi AdvancedView mixin: Ports/Controller, 2x2 Block Overrides, and Network Repair."""
+
+import os
+import threading
+
+from dekisugi_app.common.constants import BASE_DIR
+from dekisugi_app.common.system_linux import (
+    _flush_linux_dns_caches,
+    apply_system_proxy_port,
+    clear_system_proxy_completely,
+    detect_linux_tun_conflicts,
+)
+from dekisugi_app.common.theme import SVG_EYE_CLOSED, SVG_EYE_OPEN, SVG_WRENCH
+from dekisugi_app.core.clash_api import _ctrl_api_simple
+from dekisugi_app.core.overrides import (
+    apply_override_part_and_reload,
+    has_override_part,
+    is_override_part_enabled,
+    read_override_part_text,
+    set_override_part_enabled_and_reload,
+)
+from dekisugi_app.core.yaml_config import (
+    extract_external_controller_from_yaml,
+    extract_secret_from_yaml,
+    get_active_yaml_path,
+    get_configured_controller_port,
+    get_configured_proxy_port,
+)
+from dekisugi_app.core.yaml_merge import (
+    OverridePortsModel,
+    apply_ports_model_to_override,
+    are_yaml_blocks_equivalent,
+    extract_ports_model,
+    extract_top_level_block_raw,
+    get_section_template,
+    has_effective_override_content,
+    parse_top_level_map,
+    try_normalize_controller_input,
+    try_normalize_port_input,
+)
+from dekisugi_app.ui.gtk_compat import Gtk, Pango, GLib
+from dekisugi_app.ui.dialogs import CenterMsgBox
+from dekisugi_app.ui.code_editor import YamlEditorDialog
+from dekisugi_app.ui.widgets import NodeBubbleToolTip, render_svg_surface
+
+
+_BLOCK_CARDS_META = (
+    ("dns", "DNS", "DNS 设置覆写", "fake-ip / nameserver / fallback 策略覆写"),
+    ("sniffer", "Sniffer", "域名嗅探配置", "TLS / HTTP / QUIC 协议嗅探与绕过配置"),
+    ("hosts", "Hosts", "自定义 Hosts", "静态域名映射与局域网服务解析记录"),
+    ("rules", "Rules", "分流规则扩展", "支持 +rules / rules+ 追加或完整 rules: 覆写"),
+)
+
+
+class AdvancedViewMixin:
+    """Mixin adding the 'Advanced' tab (L-24) matching dekisugiwin layout."""
+
+    def _adv_base_dir(self):
+        return getattr(self, "base_dir", BASE_DIR)
+
+    def _on_nav_advanced(self, _btn):
+        if hasattr(self, "_cancel_hide_release_timer"):
+            self._cancel_hide_release_timer()
+        NodeBubbleToolTip.get_instance().hide_tip()
+        if hasattr(self, "btn_nav_panel") and self.btn_nav_panel:
+            self.btn_nav_panel.set_active_state(False)
+        if hasattr(self, "btn_nav_nodes") and self.btn_nav_nodes:
+            self.btn_nav_nodes.set_active_state(False)
+        if hasattr(self, "btn_nav_advanced") and self.btn_nav_advanced:
+            self.btn_nav_advanced.set_active_state(True)
+        self.view_stack.set_visible_child_name("advanced")
+        self.refresh_advanced_view()
+        self.queue_resize()
+
+    def _build_advanced_view(self):
+        self._adv_busy = False
+        self._adv_syncing_switches = False
+        self._adv_secret_visible = False
+        self._adv_committed = ("7890", "", "", "127.0.0.1:9090", "")
+        self._adv_block_widgets = {}
+
+        root = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        root.set_margin_start(10)
+        root.set_margin_end(10)
+        root.set_margin_top(6)
+        root.set_margin_bottom(8)
+
+        # ===== Left Column: Ports & Controller =====
+        left_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        left_col.set_hexpand(True)
+        self._adv_left_col = left_col
+
+        overlay_ports, content_ports, _ = self._make_card_container("端口与控制接口 / Ports & Controller")
+        content_ports.set_spacing(8)
+
+        self._adv_entry_mixed = self._adv_add_inline_field(content_ports, "Mixed Port:", "7890")
+        self._adv_entry_redir = self._adv_add_inline_field(content_ports, "Redir Port:", "留空沿用基线")
+        self._adv_entry_tproxy = self._adv_add_inline_field(content_ports, "TProxy Port:", "留空沿用基线")
+        self._adv_entry_ctrl = self._adv_add_inline_field(content_ports, "UI Controller:", "127.0.0.1:9090")
+
+        # Secret + Eye toggle button
+        secret_row = self._adv_make_inline_secret_row()
+        content_ports.pack_start(secret_row, False, False, 0)
+
+        content_ports.pack_start(Gtk.Box(), True, True, 0)
+
+        btn_row_ports = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        btn_row_ports.set_homogeneous(True)
+        self._adv_btn_save_ports = self._make_two_line_btn(
+            "保存", "Save", "btn-success", self._adv_on_save_ports, "document-save-symbolic"
+        )
+        self._adv_btn_reset_ports = self._make_two_line_btn(
+            "重置", "Reset", "btn-danger", self._adv_on_reset_ports, "edit-undo-symbolic"
+        )
+        btn_row_ports.pack_start(self._adv_btn_save_ports, True, True, 0)
+        btn_row_ports.pack_start(self._adv_btn_reset_ports, True, True, 0)
+        content_ports.pack_start(btn_row_ports, False, False, 0)
+
+        left_col.pack_start(overlay_ports, True, True, 0)
+
+        # ===== Right Column: Top 2x2 Block Overrides + Bottom Network Repair =====
+        right_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        right_col.set_hexpand(True)
+        self._adv_right_col = right_col
+
+        # Top Card: 2x2 Block Overrides (dark slate-navy chiclet chips)
+        overlay_blocks, content_blocks, _ = self._make_card_container("配置块覆写 / Block Overrides")
+
+        grid = Gtk.Grid()
+        grid.set_row_spacing(8)
+        grid.set_column_spacing(8)
+        grid.set_column_homogeneous(True)
+        grid.set_margin_top(4)
+
+        for idx, (part, short_title, _zh_title, desc_text) in enumerate(_BLOCK_CARDS_META):
+            chip = self._adv_build_block_chip(part, short_title, desc_text)
+            self._adv_block_widgets[part] = chip
+            grid.attach(chip["box"], idx % 2, idx // 2, 1, 1)
+
+        content_blocks.pack_start(grid, False, False, 0)
+        right_col.pack_start(overlay_blocks, False, False, 0)
+
+        # Bottom Card: Network Repair
+        overlay_repair, content_repair, _ = self._make_card_container("网络与连接修复 / Network Repair")
+        lbl_repair_desc = Gtk.Label(
+            label="遇到局域网/手机互联失败、切换异常或代理残留时，一键刷新 DNS、断开旧连接并校准系统代理。\n"
+            "Flush DNS, close old connections, and recalibrate proxy when LAN/device sharing or mode switching fails."
+        )
+        lbl_repair_desc.get_style_context().add_class("field-label-en")
+        lbl_repair_desc.set_xalign(0.0)
+        lbl_repair_desc.set_line_wrap(True)
+        lbl_repair_desc.set_margin_top(4)
+        content_repair.pack_start(lbl_repair_desc, False, False, 0)
+
+        content_repair.pack_start(Gtk.Box(), True, True, 0)
+
+        self._adv_btn_repair = Gtk.Button()
+        self._adv_btn_repair.get_style_context().add_class("btn-repair")
+        rep_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        rep_inner.set_halign(Gtk.Align.CENTER)
+        surf = render_svg_surface(SVG_WRENCH, "#FFFFFF", 16)
+        if surf is not None:
+            rep_inner.pack_start(Gtk.Image.new_from_surface(surf), False, False, 0)
+        rep_txt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        rzh = Gtk.Label(label="一键修复网络")
+        rzh.get_style_context().add_class("btn-lbl-zh")
+        ren = Gtk.Label(label="Repair Network")
+        ren.get_style_context().add_class("btn-lbl-en")
+        rep_txt.pack_start(rzh, False, False, 0)
+        rep_txt.pack_start(ren, False, False, 0)
+        rep_inner.pack_start(rep_txt, False, False, 0)
+        self._adv_btn_repair.add(rep_inner)
+        self._adv_btn_repair.connect("clicked", self._adv_on_repair_network)
+        content_repair.pack_start(self._adv_btn_repair, False, False, 0)
+
+        right_col.pack_start(overlay_repair, True, True, 0)
+
+        root.pack_start(left_col, True, True, 0)
+        root.pack_start(right_col, True, True, 0)
+
+        self.refresh_advanced_view()
+        return root
+
+    def _adv_add_inline_field(self, parent_box, label_text, placeholder=""):
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        lbl = Gtk.Label(label=label_text)
+        lbl.get_style_context().add_class("field-label-zh")
+        lbl.set_xalign(0.0)
+        lbl.set_width_chars(12)
+        row.pack_start(lbl, False, False, 0)
+
+        entry = Gtk.Entry()
+        entry.set_placeholder_text(placeholder)
+        entry.set_hexpand(True)
+        row.pack_start(entry, True, True, 0)
+        parent_box.pack_start(row, False, False, 0)
+        return entry
+
+    def _adv_make_inline_secret_row(self):
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        lbl = Gtk.Label(label="Secret:")
+        lbl.get_style_context().add_class("field-label-zh")
+        lbl.set_xalign(0.0)
+        lbl.set_width_chars(12)
+        row.pack_start(lbl, False, False, 0)
+
+        right = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self._adv_entry_secret = Gtk.Entry()
+        self._adv_entry_secret.set_visibility(False)
+        self._adv_entry_secret.set_invisible_char("•")
+        self._adv_entry_secret.set_placeholder_text("留空沿用基线密钥")
+        self._adv_entry_secret.set_hexpand(True)
+        right.pack_start(self._adv_entry_secret, True, True, 0)
+
+        self._adv_btn_eye = Gtk.Button()
+        self._adv_btn_eye.set_tooltip_text("显示或隐藏 Secret / Toggle visibility")
+        self._adv_btn_eye.connect("clicked", self._adv_on_toggle_eye)
+        right.pack_end(self._adv_btn_eye, False, False, 0)
+        self._adv_update_eye_btn()
+
+        row.pack_start(right, True, True, 0)
+        return row
+
+    def _adv_update_eye_btn(self):
+        ctx = self._adv_btn_eye.get_style_context()
+        ctx.remove_class("eye-btn-closed")
+        ctx.remove_class("eye-btn-open")
+        svg = SVG_EYE_OPEN if self._adv_secret_visible else SVG_EYE_CLOSED
+        cls = "eye-btn-open" if self._adv_secret_visible else "eye-btn-closed"
+        ctx.add_class(cls)
+        surf = render_svg_surface(svg, "#FFFFFF", 14)
+        if surf is not None:
+            self._adv_btn_eye.set_image(Gtk.Image.new_from_surface(surf))
+
+    def _adv_on_toggle_eye(self, _btn):
+        self._adv_secret_visible = not self._adv_secret_visible
+        self._adv_entry_secret.set_visibility(self._adv_secret_visible)
+        self._adv_update_eye_btn()
+
+    def _adv_build_block_chip(self, part, short_title, desc_text):
+        chip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        chip.get_style_context().add_class("override-block-chip")
+        chip.set_tooltip_text(desc_text)
+
+        btn_open = Gtk.Button()
+        btn_open.set_relief(Gtk.ReliefStyle.NONE)
+        btn_open.get_style_context().add_class("override-chip-open-btn")
+        btn_open.set_hexpand(True)
+        lbl = Gtk.Label(label=short_title)
+        lbl.get_style_context().add_class("override-chip-lbl")
+        lbl.set_xalign(0.0)
+        btn_open.add(lbl)
+        btn_open.connect("clicked", lambda *_, p=part: self._adv_on_open_block_editor(p))
+        chip.pack_start(btn_open, True, True, 0)
+
+        sw = Gtk.Switch()
+        sw.set_valign(Gtk.Align.CENTER)
+        sw.get_style_context().add_class("green-switch")
+        sw.connect("notify::active", self._adv_on_block_switch, part)
+        chip.pack_end(sw, False, False, 0)
+
+        return {"box": chip, "btn_open": btn_open, "switch": sw}
+
+    def _adv_read_base_ports_snapshot(self, base_dir):
+        base_mixed = "7890"
+        base_redir = ""
+        base_tproxy = ""
+        base_ctrl = "127.0.0.1:9090"
+        base_secret = ""
+        try:
+            base_path = get_active_yaml_path(base_dir)
+            cfg_fallback = os.path.join(base_dir, "config", "config.yaml")
+            native_path = os.path.join(base_dir, "config", "original.yaml")
+            if (
+                not os.path.exists(base_path)
+                and os.path.normpath(base_path) == os.path.normpath(native_path)
+                and os.path.exists(cfg_fallback)
+            ):
+                base_path = cfg_fallback
+            if not os.path.exists(base_path):
+                return (base_mixed, base_redir, base_tproxy, base_ctrl, base_secret)
+
+            with open(base_path, "r", encoding="utf-8") as f:
+                raw = f.read()
+            m = parse_top_level_map(raw)
+            mixed = m.get_scalar("mixed-port") or m.get_scalar("port")
+            if mixed and mixed.isdigit() and int(mixed) > 0:
+                base_mixed = mixed
+            redir = m.get_scalar("redir-port")
+            if redir and redir.isdigit() and int(redir) > 0:
+                base_redir = redir
+            tproxy = m.get_scalar("tproxy-port")
+            if tproxy and tproxy.isdigit() and int(tproxy) > 0:
+                base_tproxy = tproxy
+            ctrl = extract_external_controller_from_yaml(raw)
+            if ctrl:
+                base_ctrl = ctrl
+            base_secret = extract_secret_from_yaml(raw) or ""
+        except Exception:
+            pass
+        return (base_mixed, base_redir, base_tproxy, base_ctrl, base_secret)
+
+    def refresh_advanced_view(self):
+        """Sync Ports form (effective override or base) and 4 Block chips from disk."""
+        if not hasattr(self, "_adv_entry_mixed"):
+            return
+        base_dir = self._adv_base_dir()
+        is_native = self.settings.get("RunMode") == "native"
+
+        ports_raw = read_override_part_text("ports", base_dir)
+        model = extract_ports_model(ports_raw)
+        base_mixed, base_redir, base_tproxy, base_ctrl, base_secret = self._adv_read_base_ports_snapshot(base_dir)
+
+        eff_mixed = model.mixed_port or base_mixed
+        eff_redir = model.redir_port or base_redir
+        eff_tproxy = model.tproxy_port or base_tproxy
+        eff_ctrl = model.external_controller or base_ctrl
+        eff_secret = model.secret if model.has_secret_override else base_secret
+
+        self._adv_entry_mixed.set_text(eff_mixed)
+        self._adv_entry_redir.set_text(eff_redir)
+        self._adv_entry_tproxy.set_text(eff_tproxy)
+        self._adv_entry_ctrl.set_text(eff_ctrl)
+        self._adv_entry_secret.set_text(eff_secret)
+        self._adv_committed = (eff_mixed, eff_redir, eff_tproxy, eff_ctrl, eff_secret)
+
+        self._adv_syncing_switches = True
+        try:
+            for part, meta in self._adv_block_widgets.items():
+                enabled = is_override_part_enabled(part, base_dir) if has_override_part(part, base_dir) else False
+                box_ctx = meta["box"].get_style_context()
+                meta["switch"].set_active(bool(enabled))
+                if is_native:
+                    meta["box"].set_sensitive(False)
+                    box_ctx.add_class("override-block-chip-disabled")
+                else:
+                    meta["box"].set_sensitive(True)
+                    box_ctx.remove_class("override-block-chip-disabled")
+        finally:
+            self._adv_syncing_switches = False
+
+        if hasattr(self, "refresh_custom_nodes_entry_state"):
+            self.refresh_custom_nodes_entry_state()
+
+    def _adv_set_busy(self, busy):
+        self._adv_busy = busy
+        for w in (self._adv_btn_save_ports, self._adv_btn_reset_ports, self._adv_btn_repair):
+            w.set_sensitive(not busy)
+
+    def _adv_on_save_ports(self, _btn):
+        if self._adv_busy:
+            return
+        base_dir = self._adv_base_dir()
+
+        ok_m, norm_m, err_m = try_normalize_port_input(self._adv_entry_mixed.get_text())
+        if not ok_m:
+            CenterMsgBox.show_error(self, f"Mixed Port 格式错误：\n{err_m}")
+            return
+        ok_r, norm_r, err_r = try_normalize_port_input(self._adv_entry_redir.get_text())
+        if not ok_r:
+            CenterMsgBox.show_error(self, f"Redir Port 格式错误：\n{err_r}")
+            return
+        ok_t, norm_t, err_t = try_normalize_port_input(self._adv_entry_tproxy.get_text())
+        if not ok_t:
+            CenterMsgBox.show_error(self, f"TProxy Port 格式错误：\n{err_t}")
+            return
+        ok_c, norm_c, err_c = try_normalize_controller_input(self._adv_entry_ctrl.get_text())
+        if not ok_c:
+            CenterMsgBox.show_error(self, f"UI Controller 格式错误：\n{err_c}")
+            return
+
+        secret_val = self._adv_entry_secret.get_text() or ""
+        c_mixed, c_redir, c_tproxy, c_ctrl, c_secret = self._adv_committed
+        if (
+            norm_m == c_mixed
+            and norm_r == c_redir
+            and norm_t == c_tproxy
+            and norm_c.lower() == c_ctrl.lower()
+            and secret_val == c_secret
+        ):
+            self._toast("配置无变更 / No changes", allow_system_notify=False, align="left")
+            return
+
+        base_mixed, base_redir, base_tproxy, base_ctrl, base_secret = self._adv_read_base_ports_snapshot(base_dir)
+        model = OverridePortsModel()
+        model.mixed_port = norm_m if (norm_m and norm_m != base_mixed) else ""
+        model.redir_port = norm_r if (norm_r and norm_r != base_redir) else ""
+        model.tproxy_port = norm_t if (norm_t and norm_t != base_tproxy) else ""
+        model.external_controller = norm_c if (norm_c and norm_c.lower() != base_ctrl.lower()) else ""
+        if secret_val != base_secret:
+            model.has_secret_override = True
+            model.secret = secret_val
+        else:
+            model.has_secret_override = False
+            model.secret = ""
+
+        new_raw = apply_ports_model_to_override("", model)
+        self._adv_set_busy(True)
+        self._toast("⏳ 正在保存端口配置...", allow_system_notify=False, align="left")
+
+        def _worker():
+            ok, err, restarted = apply_override_part_and_reload("ports", new_raw, base_dir)
+            GLib.idle_add(self._adv_on_ports_applied, ok, err, restarted, False)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _adv_on_reset_ports(self, _btn):
+        if self._adv_busy:
+            return
+        base_dir = self._adv_base_dir()
+        if not has_override_part("ports", base_dir):
+            self.refresh_advanced_view()
+            self._toast("当前已为默认 / Default", allow_system_notify=False, align="left")
+            return
+
+        self._adv_set_busy(True)
+        self._toast("⏳ 正在重置端口配置...", allow_system_notify=False, align="left")
+
+        def _worker():
+            ok, err, restarted = apply_override_part_and_reload("ports", "", base_dir)
+            GLib.idle_add(self._adv_on_ports_applied, ok, err, restarted, True)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _adv_on_ports_applied(self, ok, err, restarted, is_reset):
+        self._adv_set_busy(False)
+        if ok:
+            self.refresh_advanced_view()
+            if hasattr(self, "_schedule_live_metrics_refresh"):
+                self._schedule_live_metrics_refresh(self._is_core_running())
+            if is_reset:
+                msg = "已重置为默认 / Reset"
+            elif self._is_core_running():
+                msg = "已保存并重启 / Restarted" if restarted else "已保存并重载 / Reloaded"
+            else:
+                msg = "已保存，下次生效 / Saved"
+            self._toast(f"✅ {msg}", allow_system_notify=False, align="left")
+        else:
+            CenterMsgBox.show_error(self, err or "应用端口配置失败。\nFailed to apply ports override.")
+        return False
+
+    def _adv_on_block_switch(self, sw, _param, part):
+        if self._adv_syncing_switches or self._adv_busy:
+            return
+        if self.settings.get("RunMode") == "native":
+            return
+
+        base_dir = self._adv_base_dir()
+        want_enable = bool(sw.get_active())
+        if want_enable and not has_override_part(part, base_dir):
+            self._adv_syncing_switches = True
+            sw.set_active(False)
+            self._adv_syncing_switches = False
+            self._adv_on_open_block_editor(part)
+            return
+
+        self._adv_set_busy(True)
+
+        def _worker():
+            ok, err, _restarted = set_override_part_enabled_and_reload(part, want_enable, base_dir)
+            GLib.idle_add(self._adv_on_block_toggled_done, part, want_enable, ok, err)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _adv_on_block_toggled_done(self, part, want_enable, ok, err):
+        self._adv_set_busy(False)
+        self.refresh_advanced_view()
+        if ok:
+            title = dict((m[0], m[1]) for m in _BLOCK_CARDS_META).get(part, part.upper())
+            msg = f"{title} 覆写已开启 / Enabled" if want_enable else f"{title} 覆写已关闭 / Disabled"
+            self._toast(f"✅ {msg}", allow_system_notify=False, align="left")
+        else:
+            CenterMsgBox.show_error(self, err or f"切换 {part} 覆写状态失败。")
+        return False
+
+    def _adv_on_open_block_editor(self, part):
+        if self._adv_busy:
+            return
+        if self.settings.get("RunMode") == "native":
+            CenterMsgBox.show_warning(
+                self,
+                "原生模式下已全局禁用配置块覆写，请先切换回增强模式。\nBlock overrides are disabled in Original Mode.",
+            )
+            return
+
+        base_dir = self._adv_base_dir()
+        base_cfg = get_active_yaml_path(base_dir)
+        base_raw = ""
+        if os.path.exists(base_cfg):
+            try:
+                with open(base_cfg, "r", encoding="utf-8") as f:
+                    base_raw = f.read()
+            except Exception:
+                pass
+
+        default_yaml_path = os.path.join(base_dir, "config", "default.yaml")
+        default_raw = ""
+        if os.path.exists(default_yaml_path):
+            try:
+                with open(default_yaml_path, "r", encoding="utf-8") as f:
+                    default_raw = f.read()
+            except Exception:
+                pass
+
+        base_block = "" if part == "rules" else extract_top_level_block_raw(base_raw, part)
+        cur_part_raw = read_override_part_text(part, base_dir)
+        has_existing = has_effective_override_content(cur_part_raw)
+
+        if has_existing:
+            initial_text = cur_part_raw
+        elif part == "rules":
+            initial_text = ""
+        else:
+            initial_text = base_block or get_section_template(part)
+
+        meta_map = {m[0]: m for m in _BLOCK_CARDS_META}
+        _, short_title, zh_title, desc_text = meta_map[part]
+        editor_mode = "rules" if part == "rules" else "block"
+        if part == "rules":
+            hint = "+rules: 前插 (Prepend) | rules+: 后插 (Append) | rules: 整表替换 (Replace)"
+        else:
+            hint = f"{zh_title} · {desc_text}"
+
+        def _reset_cb():
+            if part == "rules":
+                return ""
+            def_blk = extract_top_level_block_raw(default_raw, part) if default_raw else ""
+            return def_blk or base_block or get_section_template(part)
+
+        def _template_cb():
+            return get_section_template(part)
+
+        def _save_cb(new_text, dlg):
+            effective = (new_text or "").strip()
+            if part != "rules" and effective and base_block and are_yaml_blocks_equivalent(effective, base_block):
+                effective = ""
+
+            dlg.set_status("⏳ 正在校验并重载内核... / Validating & reloading...", is_error=False)
+
+            def _worker():
+                ok, err, _restarted = apply_override_part_and_reload(part, effective, base_dir)
+                GLib.idle_add(_done, ok, err, bool(has_effective_override_content(effective)))
+
+            def _done(ok, err, has_content):
+                if not dlg.get_visible():
+                    return False
+                if ok:
+                    dlg.saved_ok = True
+                    dlg.response(Gtk.ResponseType.OK)
+                    self.refresh_advanced_view()
+                    if has_content:
+                        self._toast(f"✅ {short_title} 覆写已保存并生效", allow_system_notify=False, align="left")
+                    else:
+                        self._toast(f"✅ 已恢复 {short_title} 默认配置", allow_system_notify=False, align="left")
+                else:
+                    dlg.set_status((err or "校验失败").replace("\n", " · "), is_error=True)
+                return False
+
+            threading.Thread(target=_worker, daemon=True).start()
+            return None
+
+        dlg = YamlEditorDialog(
+            self,
+            title=f"{zh_title} / {short_title}",
+            initial_text=initial_text,
+            save_callback=_save_cb,
+            reset_callback=_reset_cb if editor_mode == "block" else None,
+            template_callback=_template_cb if editor_mode == "rules" else None,
+            mode=editor_mode,
+            hint_text=hint,
+            placeholder_text="+rules: 前插 (Prepend) | rules+: 后插 (Append) | rules: 整表替换 (Replace)" if part == "rules" else "",
+        )
+        dlg.run()
+        dlg.destroy()
+        self.refresh_advanced_view()
+
+    def _adv_on_repair_network(self, _btn):
+        if self._adv_busy:
+            return
+        base_dir = self._adv_base_dir()
+        self._adv_set_busy(True)
+        self._toast("⏳ 正在清理 DNS 与检测网络状态...", allow_system_notify=False, align="left")
+
+        def _worker():
+            _flush_linux_dns_caches()
+            running = self._is_core_running()
+            closed_ok = False
+            if running:
+                ctrl_port = get_configured_controller_port(base_dir)
+                closed_ok = _ctrl_api_simple("DELETE", "/connections", ctrl_port, timeout=1.5)
+                if self.settings.get("TunMode", False):
+                    clear_system_proxy_completely()
+                else:
+                    apply_system_proxy_port(get_configured_proxy_port(base_dir))
+            else:
+                clear_system_proxy_completely()
+            tun_diag = detect_linux_tun_conflicts()
+            GLib.idle_add(self._adv_on_repair_done, running, closed_ok, tun_diag)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _adv_on_repair_done(self, running, closed_ok, tun_diag):
+        self._adv_set_busy(False)
+        if running:
+            suffix = "，已断开旧连接并校准代理" if closed_ok else "，已刷新系统代理"
+        else:
+            suffix = "，已清理残留代理与 DNS 缓存"
+        self._toast(f"✅ 网络修复完成{suffix}", allow_system_notify=False, align="left")
+
+        if isinstance(tun_diag, dict) and tun_diag.get("has_conflict"):
+            ifaces = ", ".join(tun_diag.get("conflict_ifaces") or [])
+            CenterMsgBox.show_warning(
+                self,
+                f"检测到当前开启了 IP 转发且存在可能竞争路由的虚拟网卡：\n{ifaces}\n\n"
+                "若开启 TUN 后仍出现部分网页无法打开，请检查 Tailscale / Docker / WireGuard 等虚拟网卡是否抢占默认路由。\n"
+                f"Detected active virtual interfaces with IP forwarding enabled: {ifaces}.",
+                title="网络接口冲突提示 / Virtual NIC Notice",
+            )
+        return False

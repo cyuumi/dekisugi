@@ -28,6 +28,7 @@ from dekisugi_app.common.system_linux import (
 from dekisugi_app.common.theme import (
     CSS,
     CSS_GAME_MODE,
+    SVG_ADVANCED,
     SVG_DASHBOARD,
     SVG_GAMEPAD,
     SVG_NODES,
@@ -44,6 +45,7 @@ from dekisugi_app.core.update_service import UpdateService
 from dekisugi_app.core.web_server import start_web_server
 from dekisugi_app.core.yaml_config import load_settings_global
 from dekisugi_app.steam.gamepad import GamepadController
+from dekisugi_app.ui.advanced_mixin import AdvancedViewMixin
 from dekisugi_app.ui.dashboard_mixin import DashboardMixin
 from dekisugi_app.ui.dialogs import CenterMsgBox, ExitConfirmDialog
 from dekisugi_app.ui.gamemode_mixin import GameModeMixin
@@ -66,7 +68,7 @@ from dekisugi_app.ui.widgets import (
     render_svg_surface,
 )
 
-class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, GameModeMixin):
+class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, AdvancedViewMixin, GameModeMixin):
     def __init__(self, minimized=False):
         super().__init__(title="Dekisugi Control Panel")
         self._started_minimized = bool(minimized)
@@ -338,6 +340,13 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Game
             self.nodes_view.set_vexpand(True)
         self.view_stack.add_named(self.nodes_view, "nodes")
 
+        # Tab 3: 高级配置与网络修复视图 (L-24)
+        self.advanced_view = self._build_advanced_view()
+        if self.is_game_mode:
+            self.advanced_view.set_hexpand(True)
+            self.advanced_view.set_vexpand(True)
+        self.view_stack.add_named(self.advanced_view, "advanced")
+
         self._start_tab = os.environ.pop("DEKISUGI_START_TAB", None)
         self.view_stack.set_visible_child_name("panel")
         self.gm_stack = self.view_stack  # 兼容引用
@@ -397,8 +406,13 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Game
             uniconified = bool((changed & Gdk.WindowState.ICONIFIED) and not (new_st & Gdk.WindowState.ICONIFIED))
             if uniconified and self.get_visible():
                 self._try_present_pending_core_compat_warning(from_foreground_show=True)
-                if hasattr(self, "view_stack") and self.view_stack.get_visible_child_name() == "nodes" and self._is_core_running():
+                cur_tab = self.view_stack.get_visible_child_name() if hasattr(self, "view_stack") else None
+                if cur_tab == "nodes" and self._is_core_running():
                     self._request_stale_structure_refresh()
+                elif cur_tab == "advanced" and hasattr(self, "refresh_advanced_view"):
+                    self.refresh_advanced_view()
+                if hasattr(self, "refresh_custom_nodes_entry_state"):
+                    self.refresh_custom_nodes_entry_state()
         except Exception:
             pass
         return False
@@ -562,14 +576,27 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Game
                 self.btn_nav_panel.set_active_state(False)
             if hasattr(self, 'btn_nav_nodes') and self.btn_nav_nodes:
                 self.btn_nav_nodes.set_active_state(True)
+            if hasattr(self, 'btn_nav_advanced') and self.btn_nav_advanced:
+                self.btn_nav_advanced.set_active_state(False)
             if not self._group_cards and self._is_core_running():
                 self._load_nodes_data()
             GLib.idle_add(self._auto_focus_nodes_view)
+        elif tab_name == "advanced":
+            if hasattr(self, 'btn_nav_panel') and self.btn_nav_panel:
+                self.btn_nav_panel.set_active_state(False)
+            if hasattr(self, 'btn_nav_nodes') and self.btn_nav_nodes:
+                self.btn_nav_nodes.set_active_state(False)
+            if hasattr(self, 'btn_nav_advanced') and self.btn_nav_advanced:
+                self.btn_nav_advanced.set_active_state(True)
+            if hasattr(self, 'refresh_advanced_view'):
+                self.refresh_advanced_view()
         elif tab_name == "panel":
             if hasattr(self, 'btn_nav_panel') and self.btn_nav_panel:
                 self.btn_nav_panel.set_active_state(True)
             if hasattr(self, 'btn_nav_nodes') and self.btn_nav_nodes:
                 self.btn_nav_nodes.set_active_state(False)
+            if hasattr(self, 'btn_nav_advanced') and self.btn_nav_advanced:
+                self.btn_nav_advanced.set_active_state(False)
         return False
 
 
@@ -688,11 +715,13 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Game
 
         self.btn_nav_panel = NavRailButton("面板", "Panel", SVG_DASHBOARD, self._on_nav_panel)
         self.btn_nav_nodes = NavRailButton("节点", "Nodes", SVG_NODES, self._on_nav_nodes)
+        self.btn_nav_advanced = NavRailButton("高级", "Advanced", SVG_ADVANCED, self._on_nav_advanced)
         self.btn_nav_webui = NavRailButton("网页", "WebUI", SVG_WEBUI, lambda _: self._on_open_panel(None), is_action=True)
         self.btn_nav_update = NavRailButton("更新", "Update", SVG_UPDATE, lambda _: self._on_check_update(None), is_action=True)
 
         nav_rail.pack_start(self.btn_nav_panel, False, False, 0)
         nav_rail.pack_start(self.btn_nav_nodes, False, False, 0)
+        nav_rail.pack_start(self.btn_nav_advanced, False, False, 0)
 
         spacer = Gtk.Box()
         nav_rail.pack_start(spacer, True, True, 0)
@@ -716,6 +745,8 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Game
             self.btn_nav_panel.set_active_state(True)
         if hasattr(self, 'btn_nav_nodes') and self.btn_nav_nodes:
             self.btn_nav_nodes.set_active_state(False)
+        if hasattr(self, 'btn_nav_advanced') and self.btn_nav_advanced:
+            self.btn_nav_advanced.set_active_state(False)
         self.view_stack.set_visible_child_name("panel")
         self.queue_resize()
         trim_memory()
@@ -844,7 +875,7 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Game
         return btn
 
 
-    def _toast(self, msg, allow_system_notify=True):
+    def _toast(self, msg, allow_system_notify=True, align="center"):
         """显示应用内沉浸式底部气泡 (Toast)"""
         if getattr(self, "_toast_tid", None):
             try:
@@ -852,6 +883,12 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Game
             except Exception:
                 pass
             self._toast_tid = None
+        if align == "left":
+            self.toast_revealer.set_halign(Gtk.Align.START)
+            self.toast_revealer.set_margin_start(78)
+        else:
+            self.toast_revealer.set_halign(Gtk.Align.CENTER)
+            self.toast_revealer.set_margin_start(0)
         self.toast_label.set_text(msg)
         self.toast_revealer.set_reveal_child(True)
         self._toast_tid = GLib.timeout_add(2500, self._hide_toast)
@@ -906,9 +943,14 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Game
             from gi.repository import GLib
             GLib.timeout_add(500, lambda: self.set_keep_above(False) or False)
             self._try_present_pending_core_compat_warning(from_foreground_show=True)
-            if hasattr(self, "view_stack") and self.view_stack.get_visible_child_name() == "nodes":
+            cur_tab = self.view_stack.get_visible_child_name() if hasattr(self, "view_stack") else None
+            if cur_tab == "nodes":
                 self._load_nodes_data()
                 self._trigger_auto_proxy_delay_test(force=False)
+            elif cur_tab == "advanced" and hasattr(self, "refresh_advanced_view"):
+                self.refresh_advanced_view()
+            if hasattr(self, "refresh_custom_nodes_entry_state"):
+                self.refresh_custom_nodes_entry_state()
             def _refresh_on_open():
                 try:
                     self._schedule_live_metrics_refresh(self._is_core_running())

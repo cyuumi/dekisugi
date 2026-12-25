@@ -694,7 +694,7 @@ class GameModeMixin:
                     self.nodes_view.set_hexpand(True)
                     self.nodes_view.set_vexpand(True)
                 
-                for btn in [getattr(self, 'btn_nav_panel', None), getattr(self, 'btn_nav_nodes', None), getattr(self, 'btn_nav_webui', None), getattr(self, 'btn_nav_update', None)]:
+                for btn in [getattr(self, 'btn_nav_panel', None), getattr(self, 'btn_nav_nodes', None), getattr(self, 'btn_nav_advanced', None), getattr(self, 'btn_nav_webui', None), getattr(self, 'btn_nav_update', None)]:
                     if btn and hasattr(btn, 'update_scale'):
                         btn.update_scale(scale)
                 
@@ -1340,6 +1340,7 @@ class GameModeMixin:
         sidebar = [
             getattr(self, 'btn_nav_panel', None),
             getattr(self, 'btn_nav_nodes', None),
+            getattr(self, 'btn_nav_advanced', None),
             getattr(self, 'btn_nav_webui', None),
             getattr(self, 'btn_nav_update', None)
         ]
@@ -1380,6 +1381,10 @@ class GameModeMixin:
                 if cur == getattr(self, 'btn_nav_panel', None):
                     return r_modes[0] # 右键是增强模式
                 elif cur == getattr(self, 'btn_nav_nodes', None):
+                    if r_tun and r_tun.get_sensitive():
+                        return r_tun
+                    return r_modes[0]
+                elif cur == getattr(self, 'btn_nav_advanced', None):
                     if r_tun and r_tun.get_sensitive():
                         return r_tun
                     return r_modes[0]
@@ -1488,6 +1493,7 @@ class GameModeMixin:
         sidebar = [
             getattr(self, 'btn_nav_panel', None),
             getattr(self, 'btn_nav_nodes', None),
+            getattr(self, 'btn_nav_advanced', None),
             getattr(self, 'btn_nav_webui', None),
             getattr(self, 'btn_nav_update', None)
         ]
