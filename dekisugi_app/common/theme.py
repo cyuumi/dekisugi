@@ -1032,7 +1032,7 @@ popover.node-bubble-popover > * {
 .nav-rail-box {
     background-color: #EEECE6;
     border-right: 1px solid #D8D4C8;
-    padding: 8px 5px;
+    padding: 10px 5px;
 }
 .nav-rail-btn {
     border: none;
@@ -1040,9 +1040,9 @@ popover.node-bubble-popover > * {
     background-color: transparent;
     background-image: none;
     box-shadow: none;
-    padding: 4px 2px;
-    min-width: 48px;
-    min-height: 58px;
+    padding: 3px 1px;
+    min-width: 46px;
+    min-height: 54px;
 }
 .nav-rail-btn:hover {
     background-color: #E6E4DE;

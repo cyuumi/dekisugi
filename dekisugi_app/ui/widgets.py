@@ -532,7 +532,7 @@ class NavRailButton(Gtk.Button):
         self.show_red_dot = False
         
         self.get_style_context().add_class("nav-rail-btn")
-        self.set_size_request(48, 58)
+        self.set_size_request(48, 60)
         
         vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
         vbox.set_valign(Gtk.Align.CENTER)
@@ -614,7 +614,7 @@ class NavRailButton(Gtk.Button):
             pix = render_svg_pixbuf(self.svg_template, icon_color, icon_sz)
             if pix:
                 self.img.set_from_pixbuf(pix)
-        self.set_size_request(int(48 * scale), int(58 * scale))
+        self.set_size_request(int(48 * scale), int(60 * scale))
 
 
 class NodeBubbleToolTip:
