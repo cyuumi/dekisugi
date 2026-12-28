@@ -5,7 +5,9 @@
 CSS = """
 *:focus { outline-width: 0px; outline-style: none; outline-color: transparent; }
 window.dekisugi-desktop-win.csd,
-dialog.csd {
+dialog.csd,
+dialog.csd.morandi-dialog,
+dialog.csd.msgbox-dialog {
     background-color: #ECEAE4;
     background-image: none;
     border-radius: 0px 0px 8px 8px;
@@ -25,7 +27,13 @@ dialog.csd:backdrop > decoration {
 }
 window.dekisugi-desktop-win .game-mode-wrapper,
 window.dekisugi-desktop-win scrolledwindow,
-window.dekisugi-desktop-win viewport {
+window.dekisugi-desktop-win viewport,
+dialog.csd .dialog-vbox,
+dialog.csd .dialog-action-box,
+dialog.csd .dialog-action-area,
+dialog.csd.morandi-dialog .dialog-vbox,
+dialog.csd.msgbox-dialog .dialog-vbox,
+dialog.csd .msgbox-footer {
     background-color: transparent;
 }
 window.dekisugi-desktop-win .nav-rail-box {
@@ -106,6 +114,7 @@ dialog.csd.maximized,
 window.csd.maximized > decoration,
 dialog.csd.maximized > decoration,
 window.csd.maximized .nav-rail-box,
+dialog.csd.maximized .custom-dlg-footer,
 window.csd.maximized headerbar.dekisugi-titlebar,
 dialog.csd.maximized headerbar.dekisugi-titlebar,
 window.csd.maximized headerbar.dekisugi-titlebar.titlebar,
@@ -1468,7 +1477,7 @@ dialog.msgbox-dialog, .msgbox-dialog {
     color: #464C53;
 }
 .msgbox-footer {
-    background-color: #ECEAE4;
+    background-color: transparent;
     border-top: none;
 }
 button.msgbox-btn {
@@ -1801,8 +1810,7 @@ switch.green-switch:disabled:checked {
 }
 
 .morandi-dialog,
-dialog.morandi-dialog,
-dialog.morandi-dialog .dialog-vbox {
+dialog.morandi-dialog {
     background-color: #ECEAE4;
 }
 .custom-dlg-header {
@@ -1811,8 +1819,9 @@ dialog.morandi-dialog .dialog-vbox {
     padding: 8px 16px;
 }
 .custom-dlg-footer {
-    background-color: #ECEAE4;
+    background-color: transparent;
     border-top: 1px solid #D8D4C8;
+    border-radius: 0px 0px 8px 8px;
     padding: 8px 16px;
 }
 .custom-card-divider {
@@ -3242,7 +3251,7 @@ dialog.msgbox-dialog, .msgbox-dialog, dialog.msgbox-dialog .dialog-vbox {
     color: #52585E;
 }
 .msgbox-footer {
-    background-color: #ECEAE4;
+    background-color: transparent;
     border-top: none;
 }
 button.msgbox-btn {
@@ -3295,9 +3304,19 @@ button.msgbox-btn-cancel:hover {
     color: #22272D;
 }
 /* === Shared Modal & Phase 2 Dialog Styles in GameMode === */
-dialog.csd {
+dialog.csd,
+dialog.csd.morandi-dialog,
+dialog.csd.msgbox-dialog {
     background-color: #ECEAE4;
     border-radius: 0px 0px 8px 8px;
+}
+dialog.csd .dialog-vbox,
+dialog.csd .dialog-action-box,
+dialog.csd .dialog-action-area,
+dialog.csd.morandi-dialog .dialog-vbox,
+dialog.csd.msgbox-dialog .dialog-vbox,
+dialog.csd .msgbox-footer {
+    background-color: transparent;
 }
 dialog.csd > decoration {
     background-color: #ECEAE4;
@@ -3341,12 +3360,12 @@ headerbar.dekisugi-titlebar button.win-ctrl-close:hover { background-color: #923
 headerbar.dekisugi-titlebar button.win-ctrl-close:active { background-color: #7D3241; color: #FFFFFF; }
 dialog.csd.maximized,
 dialog.csd.maximized > decoration,
+dialog.csd.maximized .custom-dlg-footer,
 dialog.csd.maximized headerbar.dekisugi-titlebar,
 dialog.csd.maximized headerbar.dekisugi-titlebar.titlebar,
 dialog.csd.maximized headerbar.dekisugi-titlebar button.win-ctrl-close { border-radius: 0px; }
 .morandi-dialog,
-dialog.morandi-dialog,
-dialog.morandi-dialog .dialog-vbox {
+dialog.morandi-dialog {
     background-color: #ECEAE4;
 }
 .custom-dlg-header {
@@ -3355,8 +3374,9 @@ dialog.morandi-dialog .dialog-vbox {
     padding: 8px 16px;
 }
 .custom-dlg-footer {
-    background-color: #ECEAE4;
+    background-color: transparent;
     border-top: 1px solid #D8D4C8;
+    border-radius: 0px 0px 8px 8px;
     padding: 8px 16px;
 }
 .custom-card-divider {
