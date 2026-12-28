@@ -298,7 +298,7 @@ class CustomNodesDialog(Gtk.Dialog):
             modal=True,
             destroy_with_parent=True,
         )
-        attach_dialog_to_parent(self, parent, resizable=True)
+        attach_dialog_to_parent(self, parent, resizable=True, show_minimize=False, show_maximize=True)
         self.set_default_size(790, 545)
         self.set_size_request(700, 480)
         self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
@@ -556,14 +556,15 @@ class CustomNodesDialog(Gtk.Dialog):
             self._entries[idx] = parsed_entry
             return (True, "")
 
+        clean_title_name = NodeBadgeEngine.clean_node_name(entry.name) or entry.name
         dlg = YamlEditorDialog(
             self,
-            title=entry.name,
+            title=f"编辑节点 / Edit Node: {clean_title_name}",
             initial_text=entry.raw_yaml,
             save_callback=_save_cb,
             reset_callback=_reset_cb,
             mode="single_node",
-            hint_text="单节点 YAML 编辑。可点击左下「旗帜」更换图标前缀，或修改 dialer-proxy: Chain-Relay。",
+            hint_text="",
             header_badge_source=entry.name,
         )
         res = dlg.run()

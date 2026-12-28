@@ -4,19 +4,22 @@
 
 CSS = """
 *:focus { outline-width: 0px; outline-style: none; outline-color: transparent; }
-window.dekisugi-desktop-win.csd {
+window.dekisugi-desktop-win.csd,
+dialog.csd {
     background-color: #ECEAE4;
     background-image: none;
     border-radius: 0px 0px 8px 8px;
 }
-window.dekisugi-desktop-win.csd > decoration {
+window.dekisugi-desktop-win.csd > decoration,
+dialog.csd > decoration {
     background-color: #ECEAE4;
     background-image: none;
     border-radius: 8px;
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22), 0 0 0 1px rgba(32, 28, 48, 0.16);
     transition: none;
 }
-window.dekisugi-desktop-win.csd:backdrop > decoration {
+window.dekisugi-desktop-win.csd:backdrop > decoration,
+dialog.csd:backdrop > decoration {
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.11), 0 0 0 1px rgba(32, 28, 48, 0.11);
     transition: none;
 }
@@ -28,8 +31,24 @@ window.dekisugi-desktop-win viewport {
 window.dekisugi-desktop-win .nav-rail-box {
     border-radius: 0px 0px 0px 8px;
 }
+headerbar, headerbar:backdrop,
+headerbar.titlebar, headerbar.titlebar:backdrop,
+.titlebar, .titlebar:backdrop {
+    background-color: #ECEAE4;
+    background-image: none;
+    color: #2D3339;
+    border: none;
+    border-bottom: none;
+    border-bottom-width: 0px;
+    border-bottom-color: transparent;
+    box-shadow: none;
+    min-height: 30px;
+    padding: 0px 4px;
+}
 headerbar.dekisugi-titlebar,
-headerbar.dekisugi-titlebar:backdrop {
+headerbar.dekisugi-titlebar.titlebar,
+headerbar.dekisugi-titlebar:backdrop,
+headerbar.dekisugi-titlebar.titlebar:backdrop {
     background-color: #ECEAE4;
     background-image: none;
     color: #22272D;
@@ -51,8 +70,9 @@ headerbar.dekisugi-titlebar .dekisugi-titlebar-label {
 headerbar.dekisugi-titlebar:backdrop .dekisugi-titlebar-label {
     color: #636A72;
 }
-headerbar.dekisugi-titlebar button.win-ctrl-btn {
-    min-width: 38px;
+headerbar.dekisugi-titlebar button.win-ctrl-btn,
+headerbar.dekisugi-titlebar button.win-ctrl-btn:backdrop {
+    min-width: 40px;
     min-height: 30px;
     padding: 0px;
     margin: 0px;
@@ -69,35 +89,30 @@ headerbar.dekisugi-titlebar button.win-ctrl-btn:hover {
 headerbar.dekisugi-titlebar button.win-ctrl-btn:active {
     background-color: #D5D2C8;
 }
-headerbar.dekisugi-titlebar button.win-ctrl-close {
+headerbar.dekisugi-titlebar button.win-ctrl-close,
+headerbar.dekisugi-titlebar button.win-ctrl-close:backdrop {
     border-radius: 0px 8px 0px 0px;
 }
 headerbar.dekisugi-titlebar button.win-ctrl-close:hover {
     background-color: #923D4D;
+    color: #FFFFFF;
 }
 headerbar.dekisugi-titlebar button.win-ctrl-close:active {
     background-color: #7D3241;
+    color: #FFFFFF;
 }
-window.dekisugi-desktop-win.maximized,
-window.dekisugi-desktop-win.maximized > decoration,
-window.dekisugi-desktop-win.maximized .nav-rail-box,
-window.dekisugi-desktop-win.maximized headerbar.dekisugi-titlebar,
-window.dekisugi-desktop-win.maximized headerbar.dekisugi-titlebar button.win-ctrl-close {
+window.csd.maximized,
+dialog.csd.maximized,
+window.csd.maximized > decoration,
+dialog.csd.maximized > decoration,
+window.csd.maximized .nav-rail-box,
+window.csd.maximized headerbar.dekisugi-titlebar,
+dialog.csd.maximized headerbar.dekisugi-titlebar,
+window.csd.maximized headerbar.dekisugi-titlebar.titlebar,
+dialog.csd.maximized headerbar.dekisugi-titlebar.titlebar,
+window.csd.maximized headerbar.dekisugi-titlebar button.win-ctrl-close,
+dialog.csd.maximized headerbar.dekisugi-titlebar button.win-ctrl-close {
     border-radius: 0px;
-}
-headerbar, headerbar:backdrop,
-headerbar.titlebar, headerbar.titlebar:backdrop,
-.titlebar, .titlebar:backdrop {
-    background-color: #ECEAE4;
-    background-image: none;
-    color: #2D3339;
-    border: none;
-    border-bottom: none;
-    border-bottom-width: 0px;
-    border-bottom-color: transparent;
-    box-shadow: none;
-    min-height: 30px;
-    padding: 0px 4px;
 }
 window.csd > decoration {
     background-color: #ECEAE4;
@@ -631,6 +646,11 @@ button.msgbox-btn label.btn-lbl-en {
     background-image: none;
     box-shadow: 0 1px 3px rgba(0,0,0,0.03);
 }
+.card-frame-box.card-panel-disabled {
+    background-color: #E5E3DD;
+    border-color: #D4D0C6;
+    box-shadow: none;
+}
 
 .card-header-badge {
     font-weight: 600;
@@ -638,6 +658,42 @@ button.msgbox-btn label.btn-lbl-en {
     color: #22272D;
     background: linear-gradient(to bottom, #ECEAE4 50%, #FAF8F5 50%);
     padding: 0 5px;
+}
+.card-header-badge.card-header-badge-disabled {
+    color: #9DA2A9;
+    background: linear-gradient(to bottom, #ECEAE4 50%, #E5E3DD 50%);
+}
+.card-panel-disabled .card-title-en,
+.card-panel-disabled .field-label-zh,
+.card-panel-disabled .field-label-en {
+    color: #9DA2A9;
+}
+.card-panel-disabled entry,
+entry:disabled {
+    background-color: #E0DDD6;
+    border-color: #CCC8BC;
+    color: #8B9098;
+}
+.card-panel-disabled button.btn-primary:disabled,
+.card-panel-disabled button.btn-danger:disabled,
+button.btn-primary:disabled,
+button.btn-danger:disabled {
+    background-image: none;
+    background-color: #D2D5DC;
+    border-color: #A2A9B2;
+    box-shadow: 0px 1px 0px rgba(32, 28, 48, 0.14);
+}
+.card-panel-disabled button.btn-primary:disabled label,
+.card-panel-disabled button.btn-danger:disabled label,
+button.btn-primary:disabled label,
+button.btn-danger:disabled label {
+    color: #8B929C;
+}
+.card-panel-disabled button.btn-primary:disabled image,
+.card-panel-disabled button.btn-danger:disabled image,
+button.btn-primary:disabled image,
+button.btn-danger:disabled image {
+    opacity: 0.45;
 }
 
 .card-status-label {
@@ -3231,7 +3287,61 @@ button.msgbox-btn-cancel:hover {
     background-color: #C78744;
 }
 
+.editor-header-prefix {
+    font-size: 13.5px;
+    font-weight: bold;
+    color: #22272D;
+}
 /* === Shared Modal & Phase 2 Dialog Styles in GameMode === */
+dialog.csd {
+    background-color: #ECEAE4;
+    border-radius: 0px 0px 8px 8px;
+}
+dialog.csd > decoration {
+    background-color: #ECEAE4;
+    border-radius: 8px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28), 0 0 0 1px rgba(32, 28, 48, 0.18);
+}
+headerbar.dekisugi-titlebar,
+headerbar.dekisugi-titlebar.titlebar,
+headerbar.dekisugi-titlebar:backdrop,
+headerbar.dekisugi-titlebar.titlebar:backdrop {
+    background-color: #ECEAE4;
+    background-image: none;
+    color: #22272D;
+    border: none;
+    border-radius: 8px 8px 0px 0px;
+    box-shadow: none;
+    min-height: 30px;
+    padding: 0px 0px 0px 10px;
+    margin: 0px;
+}
+headerbar.dekisugi-titlebar .dekisugi-titlebar-label {
+    font-size: 12px;
+    font-weight: 500;
+    color: #22272D;
+}
+headerbar.dekisugi-titlebar button.win-ctrl-btn {
+    min-width: 40px;
+    min-height: 30px;
+    padding: 0px;
+    margin: 0px;
+    border: none;
+    border-radius: 0px;
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
+}
+headerbar.dekisugi-titlebar button.win-ctrl-btn:hover { background-color: #DFDDD5; }
+headerbar.dekisugi-titlebar button.win-ctrl-btn:active { background-color: #D5D2C8; }
+headerbar.dekisugi-titlebar button.win-ctrl-close { border-radius: 0px 8px 0px 0px; }
+headerbar.dekisugi-titlebar button.win-ctrl-close:hover { background-color: #923D4D; color: #FFFFFF; }
+headerbar.dekisugi-titlebar button.win-ctrl-close:active { background-color: #7D3241; color: #FFFFFF; }
+dialog.csd.maximized,
+dialog.csd.maximized > decoration,
+dialog.csd.maximized headerbar.dekisugi-titlebar,
+dialog.csd.maximized headerbar.dekisugi-titlebar.titlebar,
+dialog.csd.maximized headerbar.dekisugi-titlebar button.win-ctrl-close { border-radius: 0px; }
 .morandi-dialog,
 dialog.morandi-dialog,
 dialog.morandi-dialog .dialog-vbox {
@@ -3369,6 +3479,12 @@ SVG_REFRESH = '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" vi
 
 
 SVG_WIN_MINIMIZE = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12"><path fill="none" stroke="{COLOR}" stroke-width="1.2" stroke-linecap="round" d="M2 6.5h8"/></svg>'
+
+
+SVG_WIN_MAXIMIZE = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12"><rect x="2.1" y="2.1" width="7.8" height="7.8" rx="0.8" fill="none" stroke="{COLOR}" stroke-width="1.15"/></svg>'
+
+
+SVG_WIN_RESTORE = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12"><path fill="none" stroke="{COLOR}" stroke-width="1.1" stroke-linejoin="round" d="M3.8 3.8V2.1h6.1v6.1H8.2"/><rect x="2.1" y="3.8" width="6.1" height="6.1" rx="0.6" fill="none" stroke="{COLOR}" stroke-width="1.1"/></svg>'
 
 
 SVG_WIN_CLOSE = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12"><path fill="none" stroke="{COLOR}" stroke-width="1.2" stroke-linecap="round" d="M2.5 2.5l7 7m0-7l-7 7"/></svg>'

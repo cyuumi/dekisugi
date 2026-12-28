@@ -7,7 +7,13 @@ import subprocess
 
 from dekisugi_app.common.constants import BASE_DIR, _T, _clean_subprocess_env, is_game_mode_active, log_app_error
 from dekisugi_app.common.system_linux import build_password_required_message
-from dekisugi_app.common.theme import _hex_to_rgb
+from dekisugi_app.common.theme import (
+    SVG_WIN_CLOSE,
+    SVG_WIN_MAXIMIZE,
+    SVG_WIN_MINIMIZE,
+    SVG_WIN_RESTORE,
+    _hex_to_rgb,
+)
 from dekisugi_app.ui.gtk_compat import (
     GLib,
     Gdk,
@@ -18,7 +24,7 @@ from dekisugi_app.ui.gtk_compat import (
     Pango,
     cairo,
 )
-from dekisugi_app.ui.widgets import _get_ui_scale_factor, make_boxed_btn_image
+from dekisugi_app.ui.widgets import _get_ui_scale_factor, make_boxed_btn_image, render_svg_surface
 
 class CodeEditorDialog(Gtk.Dialog):
     def __init__(self, parent, title, initial_text, restore_callback, save_callback):
@@ -31,13 +37,7 @@ class CodeEditorDialog(Gtk.Dialog):
             self.set_position(Gtk.WindowPosition.CENTER)
         self.set_modal(True)
         
-        hb = Gtk.HeaderBar()
-        hb.set_show_close_button(True)
-        hb.set_title(title)
-        hb.get_style_context().add_class("titlebar")
-        self.set_titlebar(hb)
-        self.hb = hb
-        hb.show_all()
+        self.hb = build_dekisugi_titlebar(self, title, show_minimize=True, show_maximize=True, show_close=True)
         
         self.set_default_size(600, 500)
         self.set_border_width(4)
@@ -169,7 +169,128 @@ class CodeEditorDialog(Gtk.Dialog):
             self.show_toast("✅ Configuration saved successfully")
 
 
-def attach_dialog_to_parent(dialog, parent, resizable=False):
+def set_dekisugi_titlebar_text(window, text):
+    lbl = getattr(window, "_titlebar_label", None)
+    if lbl is not None:
+        lbl.set_text(text or "")
+
+
+def build_dekisugi_titlebar(window, title, show_minimize=False, show_maximize=False, show_close=True, on_close=None):
+    """Build edge-flush Morandi HeaderBar using custom SVG buttons (no native titlebutton gap)."""
+    hb = Gtk.HeaderBar()
+    hb.set_show_close_button(False)
+    hb.set_has_subtitle(False)
+    hb.set_property("spacing", 0)
+    hb.set_custom_title(Gtk.Box())
+    hb.get_style_context().add_class("titlebar")
+    hb.get_style_context().add_class("dekisugi-titlebar")
+
+    sf = _get_ui_scale_factor(window)
+    title_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    title_box.set_valign(Gtk.Align.CENTER)
+    icon_path = os.path.join(BASE_DIR, "dekisugi.png")
+    if os.path.exists(icon_path):
+        try:
+            pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(icon_path, 16 * sf, 16 * sf, True)
+            surf_ico = Gdk.cairo_surface_create_from_pixbuf(pb, sf, None)
+            img_ico = Gtk.Image.new_from_surface(surf_ico)
+            img_ico.set_valign(Gtk.Align.CENTER)
+            title_box.pack_start(img_ico, False, False, 0)
+        except Exception:
+            pass
+    lbl_title = Gtk.Label(label=title or "")
+    lbl_title.get_style_context().add_class("dekisugi-titlebar-label")
+    lbl_title.set_xalign(0.0)
+    lbl_title.set_valign(Gtk.Align.CENTER)
+    lbl_title.set_ellipsize(Pango.EllipsizeMode.END)
+    title_box.pack_start(lbl_title, False, False, 0)
+    hb.pack_start(title_box)
+    window._titlebar_label = lbl_title
+
+    if show_close:
+        btn_close = Gtk.Button()
+        btn_close.set_can_focus(False)
+        btn_close.get_style_context().add_class("win-ctrl-btn")
+        btn_close.get_style_context().add_class("win-ctrl-close")
+        img_close = Gtk.Image()
+        surf_close_norm = render_svg_surface(SVG_WIN_CLOSE, "#3A4149", 12, scale_factor=sf)
+        surf_close_hov = render_svg_surface(SVG_WIN_CLOSE, "#FFFFFF", 12, scale_factor=sf)
+        if surf_close_norm:
+            img_close.set_from_surface(surf_close_norm)
+        btn_close.add(img_close)
+        btn_close._img_close = img_close
+        btn_close._surf_close_norm = surf_close_norm
+        btn_close._surf_close_hov = surf_close_hov
+        btn_close.connect(
+            "enter-notify-event",
+            lambda *_: (surf_close_hov and img_close.set_from_surface(surf_close_hov)) or False,
+        )
+        btn_close.connect(
+            "leave-notify-event",
+            lambda *_: (surf_close_norm and img_close.set_from_surface(surf_close_norm)) or False,
+        )
+
+        def _handle_close(_btn):
+            if on_close is not None:
+                on_close()
+            elif isinstance(window, Gtk.Dialog):
+                window.response(Gtk.ResponseType.CANCEL)
+            else:
+                window.close()
+
+        btn_close.connect("clicked", _handle_close)
+        hb.pack_end(btn_close)
+        window._titlebar_btn_close = btn_close
+
+    if show_maximize:
+        btn_max = Gtk.Button()
+        btn_max.set_can_focus(False)
+        btn_max.get_style_context().add_class("win-ctrl-btn")
+        img_max = Gtk.Image()
+        surf_max = render_svg_surface(SVG_WIN_MAXIMIZE, "#3A4149", 12, scale_factor=sf)
+        surf_rest = render_svg_surface(SVG_WIN_RESTORE, "#3A4149", 12, scale_factor=sf)
+        if surf_max:
+            img_max.set_from_surface(surf_max)
+        btn_max.add(img_max)
+
+        def _sync_max_icon(_w, event):
+            try:
+                is_max = bool(event.new_window_state & Gdk.WindowState.MAXIMIZED)
+                surf = surf_rest if is_max else surf_max
+                if surf is not None:
+                    img_max.set_from_surface(surf)
+            except Exception:
+                pass
+            return False
+
+        def _toggle_max(_btn):
+            if window.is_maximized():
+                window.unmaximize()
+            else:
+                window.maximize()
+
+        btn_max.connect("clicked", _toggle_max)
+        window.connect("window-state-event", _sync_max_icon)
+        hb.pack_end(btn_max)
+        window._titlebar_btn_max = btn_max
+
+    if show_minimize:
+        btn_min = Gtk.Button()
+        btn_min.set_can_focus(False)
+        btn_min.get_style_context().add_class("win-ctrl-btn")
+        surf_min = render_svg_surface(SVG_WIN_MINIMIZE, "#3A4149", 12, scale_factor=sf)
+        if surf_min:
+            btn_min.add(Gtk.Image.new_from_surface(surf_min))
+        btn_min.connect("clicked", lambda _btn: window.iconify())
+        hb.pack_end(btn_min)
+        window._titlebar_btn_min = btn_min
+
+    hb.show_all()
+    window.set_titlebar(hb)
+    return hb
+
+
+def attach_dialog_to_parent(dialog, parent, resizable=False, show_minimize=False, show_maximize=None, show_close=True):
     """Attach dialog transiently when parent is visible so dialogs follow main window."""
     vis_parent = None
     if parent is not None:
@@ -186,36 +307,16 @@ def attach_dialog_to_parent(dialog, parent, resizable=False):
         dialog.set_position(Gtk.WindowPosition.CENTER)
     dialog.set_modal(True)
     dialog.set_resizable(bool(resizable))
+    if show_maximize is None:
+        show_maximize = bool(resizable)
     try:
-        hb = Gtk.HeaderBar()
-        hb.set_show_close_button(True)
-        hb.set_decoration_layout(":maximize,close" if resizable else ":close")
-        hb.set_custom_title(Gtk.Box())
-        hb.get_style_context().add_class("titlebar")
-        hb.get_style_context().add_class("dekisugi-titlebar")
-
-        sf = _get_ui_scale_factor(dialog)
-        title_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        title_box.set_valign(Gtk.Align.CENTER)
-        icon_path = os.path.join(BASE_DIR, "dekisugi.png")
-        if os.path.exists(icon_path):
-            try:
-                pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(icon_path, 16 * sf, 16 * sf, True)
-                surf_ico = Gdk.cairo_surface_create_from_pixbuf(pb, sf, None)
-                img_ico = Gtk.Image.new_from_surface(surf_ico)
-                img_ico.set_valign(Gtk.Align.CENTER)
-                title_box.pack_start(img_ico, False, False, 0)
-            except Exception:
-                pass
-        lbl_title = Gtk.Label(label=dialog.get_title() or "")
-        lbl_title.get_style_context().add_class("dekisugi-titlebar-label")
-        lbl_title.set_xalign(0.0)
-        lbl_title.set_ellipsize(Pango.EllipsizeMode.END)
-        title_box.pack_start(lbl_title, False, False, 0)
-        hb.pack_start(title_box)
-
-        hb.show_all()
-        dialog.set_titlebar(hb)
+        build_dekisugi_titlebar(
+            dialog,
+            dialog.get_title() or "",
+            show_minimize=show_minimize,
+            show_maximize=show_maximize,
+            show_close=show_close,
+        )
     except Exception:
         pass
     return vis_parent

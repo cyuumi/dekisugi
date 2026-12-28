@@ -422,12 +422,15 @@ class DashboardMixin:
         col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
 
         overlay, content, lbl_title = self._make_card_container("增强模式设置")
+        self._enhanced_card_box = overlay.get_child()
+        self._enhanced_card_title = lbl_title
 
         lbl_en = Gtk.Label(label="Enhanced Mode Settings")
         lbl_en.get_style_context().add_class("card-title-en")
         lbl_en.set_xalign(0.0)
         lbl_en.set_margin_bottom(2)
         content.pack_start(lbl_en, False, False, 0)
+        self._enhanced_card_subtitle = lbl_en
 
         urls = self._read_enhanced_urls_from_config()
         fields = [
@@ -512,10 +515,32 @@ class DashboardMixin:
         return btn
 
 
+    def _sync_enhanced_panel_state(self, is_native):
+        if hasattr(self, "enhanced_box") and self.enhanced_box is not None:
+            self.enhanced_box.set_sensitive(not is_native)
+            self.enhanced_box.set_opacity(1.0)
+        if hasattr(self, "_enhanced_card_box") and self._enhanced_card_box is not None:
+            ctx = self._enhanced_card_box.get_style_context()
+            if is_native:
+                ctx.add_class("card-panel-disabled")
+            else:
+                ctx.remove_class("card-panel-disabled")
+        if hasattr(self, "_enhanced_card_title") and self._enhanced_card_title is not None:
+            tctx = self._enhanced_card_title.get_style_context()
+            if is_native:
+                tctx.add_class("card-header-badge-disabled")
+            else:
+                tctx.remove_class("card-header-badge-disabled")
+        if hasattr(self, "native_box") and self.native_box is not None:
+            self.native_box.set_sensitive(True)
+            self.native_box.set_opacity(1.0)
+
+
     def refresh_custom_nodes_entry_state(self):
         if not hasattr(self, "btn_custom_nodes") or self.btn_custom_nodes is None:
             return
         is_native = self.settings.get("RunMode") == "native"
+        self._sync_enhanced_panel_state(is_native)
         self.btn_custom_nodes.set_sensitive(not is_native)
         try:
             enabled_total, enabled_exits = get_custom_nodes_summary(BASE_DIR)
@@ -849,12 +874,8 @@ class DashboardMixin:
                 except Exception:
                     self.gm_mode_switch.set_active(is_native)
 
-        # 两种模式均保持可编辑与清晰可读（切换至原生模式不再置灰屏蔽左侧面板）
-        if hasattr(self, 'enhanced_box') and hasattr(self, 'native_box'):
-            self.enhanced_box.set_sensitive(True)
-            self.enhanced_box.set_opacity(1.0)
-            self.native_box.set_sensitive(True)
-            self.native_box.set_opacity(1.0)
+        # 原生模式下禁用并置灰左侧增强模式设置区块；右侧原生模式设置保持可用，避免死锁
+        self._sync_enhanced_panel_state(is_native)
 
         if hasattr(self, "refresh_custom_nodes_entry_state"):
             self.refresh_custom_nodes_entry_state()

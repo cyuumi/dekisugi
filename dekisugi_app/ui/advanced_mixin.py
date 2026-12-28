@@ -99,10 +99,10 @@ class AdvancedViewMixin:
         content_ports.set_margin_top(14)
         content_ports.set_margin_bottom(12)
 
-        self._adv_entry_mixed = self._adv_add_inline_field(content_ports, "Mixed Port:", "7890")
-        self._adv_entry_redir = self._adv_add_inline_field(content_ports, "Redir Port:", "留空沿用基线")
-        self._adv_entry_tproxy = self._adv_add_inline_field(content_ports, "TProxy Port:", "留空沿用基线")
-        self._adv_entry_ctrl = self._adv_add_inline_field(content_ports, "UI Controller:", "127.0.0.1:9090")
+        self._adv_entry_mixed = self._adv_add_inline_field(content_ports, "Mixed Port:", "")
+        self._adv_entry_redir = self._adv_add_inline_field(content_ports, "Redir Port:", "")
+        self._adv_entry_tproxy = self._adv_add_inline_field(content_ports, "TProxy Port:", "")
+        self._adv_entry_ctrl = self._adv_add_inline_field(content_ports, "UI Controller:", "")
 
         # Secret + Eye toggle button
         secret_row = self._adv_make_inline_secret_row()
@@ -228,7 +228,6 @@ class AdvancedViewMixin:
         self._adv_entry_secret = Gtk.Entry()
         self._adv_entry_secret.set_visibility(False)
         self._adv_entry_secret.set_invisible_char("•")
-        self._adv_entry_secret.set_placeholder_text("留空沿用基线密钥")
         self._adv_entry_secret.set_hexpand(True)
         right.pack_start(self._adv_entry_secret, True, True, 0)
 
@@ -543,15 +542,15 @@ class AdvancedViewMixin:
         _, short_title, zh_title, desc_text = meta_map[part]
         editor_mode = "rules" if part == "rules" else "block"
         if part == "rules":
-            hint = "+rules: 前插 (Prepend) | rules+: 后插 (Append) | rules: 整表替换 (Replace)"
+            hint = "+rules: 前插 Prepend  |  rules+: 后插 Append  |  rules: 整表替换 Replace"
         else:
-            hint = f"{zh_title} · {desc_text}"
+            hint = ""
 
         def _reset_cb():
             if part == "rules":
                 return ""
             def_blk = extract_top_level_block_raw(default_raw, part) if default_raw else ""
-            return def_blk or base_block or get_section_template(part)
+            return base_block or def_blk or get_section_template(part)
 
         def _template_cb():
             return get_section_template(part)
@@ -561,7 +560,7 @@ class AdvancedViewMixin:
             if part != "rules" and effective and base_block and are_yaml_blocks_equivalent(effective, base_block):
                 effective = ""
 
-            dlg.set_status("⏳ 正在校验并重载内核... / Validating & reloading...", is_error=False)
+            dlg.set_busy(True)
 
             def _worker():
                 ok, err, _restarted = apply_override_part_and_reload(part, effective, base_dir)
@@ -570,6 +569,7 @@ class AdvancedViewMixin:
             def _done(ok, err, has_content):
                 if not dlg.get_visible():
                     return False
+                dlg.set_busy(False)
                 if ok:
                     dlg.saved_ok = True
                     dlg.response(Gtk.ResponseType.OK)
@@ -579,7 +579,7 @@ class AdvancedViewMixin:
                     else:
                         self._toast(f"✅ 已恢复 {short_title} 默认配置", allow_system_notify=False, align="left")
                 else:
-                    dlg.set_status((err or "校验失败").replace("\n", " · "), is_error=True)
+                    dlg.set_status(err or "校验失败 / Validation failed", is_error=True)
                 return False
 
             threading.Thread(target=_worker, daemon=True).start()
@@ -587,14 +587,14 @@ class AdvancedViewMixin:
 
         dlg = YamlEditorDialog(
             self,
-            title=f"{zh_title} / {short_title}",
+            title=f"编辑 {short_title} 覆写 / Edit {short_title} Override",
             initial_text=initial_text,
             save_callback=_save_cb,
             reset_callback=_reset_cb if editor_mode == "block" else None,
             template_callback=_template_cb if editor_mode == "rules" else None,
             mode=editor_mode,
             hint_text=hint,
-            placeholder_text="+rules: 前插 (Prepend) | rules+: 后插 (Append) | rules: 整表替换 (Replace)" if part == "rules" else "",
+            placeholder_text="",
         )
         dlg.run()
         dlg.destroy()

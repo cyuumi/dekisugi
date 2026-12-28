@@ -1,7 +1,12 @@
 """Morandi Light+ YAML/URI Code Editor, Flag Picker Popover, and YamlEditorDialog."""
 
 from dekisugi_app.ui.gtk_compat import Gtk, Gdk, GLib, Pango, PangoCairo, HAS_GTKSOURCE, GtkSource
-from dekisugi_app.ui.dialogs import attach_dialog_to_parent, _make_bilingual_dialog_btn
+from dekisugi_app.ui.dialogs import (
+    CenterMsgBox,
+    _make_bilingual_dialog_btn,
+    attach_dialog_to_parent,
+    set_dekisugi_titlebar_text,
+)
 from dekisugi_app.ui.widgets import BadgeWidget, NodeBadgeEngine
 from dekisugi_app.ui.flags import (
     FLAG_CATALOG,
@@ -144,11 +149,6 @@ class MorandiCodeEditor(Gtk.Box):
                 tag.set_property("style", Pango.Style.ITALIC)
             self._syntax_tags[kind] = tag
 
-        self._active_line_tag = self.buffer.create_tag(
-            "yaml_active_line_bg",
-            paragraph_background=COL_ACTIVE_LINE_BG,
-        )
-
     def get_text(self):
         start, end = self.buffer.get_bounds()
         return self.buffer.get_text(start, end, True)
@@ -286,20 +286,9 @@ class MorandiCodeEditor(Gtk.Box):
 
     def _update_active_line_and_cursor(self):
         self._cursor_idle_id = None
-        start_all, end_all = self.buffer.get_bounds()
-        self.buffer.remove_tag(self._active_line_tag, start_all, end_all)
-
         mark = self.buffer.get_insert()
         it = self.buffer.get_iter_at_mark(mark)
         line_idx = it.get_line()
-        line_start = self.buffer.get_iter_at_line(line_idx)
-        line_end = line_start.copy()
-        if not line_end.ends_line():
-            line_end.forward_to_line_end()
-        if line_end.get_offset() == line_start.get_offset() and not line_end.is_end():
-            line_end.forward_char()
-        self.buffer.apply_tag(self._active_line_tag, line_start, line_end)
-
         self.gutter.queue_draw()
         if self._on_cursor_changed:
             self._on_cursor_changed(line_idx + 1, it.get_line_offset() + 1, self.buffer.get_line_count())
@@ -546,9 +535,9 @@ class YamlEditorDialog(Gtk.Dialog):
             modal=True,
             destroy_with_parent=True,
         )
-        attach_dialog_to_parent(self, parent, resizable=True)
-        self.set_default_size(760, 540)
-        self.set_size_request(620, 440)
+        attach_dialog_to_parent(self, parent, resizable=True, show_minimize=True, show_maximize=True)
+        self.set_default_size(680, 480)
+        self.set_size_request(560, 380)
         self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
         self.get_style_context().add_class("morandi-dialog")
 
@@ -558,30 +547,55 @@ class YamlEditorDialog(Gtk.Dialog):
         self._reset_callback = reset_callback
         self._template_callback = template_callback
         self._toast_tid = None
+        self._busy = False
+        self._header_prefix = ""
         self.saved_ok = False
         self.result_text = None
+        self._btn_reset = None
+        self._btn_tpl = None
+        self._btn_clear = None
+        self._btn_flag = None
 
         content = self.get_content_area()
-        content.set_border_width(14)
-        content.set_spacing(10)
+        content.set_border_width(0)
+        content.set_spacing(0)
 
-        # Header (no duplicated emoji next to offline circular flag badge)
-        header_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        header_box.get_style_context().add_class("editor-header-box")
+        # Full-bleed Header (border-bottom: 1px solid #D8D4C8)
+        header_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        header_box.get_style_context().add_class("custom-dlg-header")
+        if not hint_text:
+            header_box.set_margin_top(0)
+            header_box.set_margin_bottom(0)
 
         init_badge_src = header_badge_source or extract_name_from_single_node_yaml(self._initial_text) or title
         init_kind = NodeBadgeEngine.detect_kind(init_badge_src) if self._mode == "single_node" else "default"
-        self._header_badge = BadgeWidget(kind=init_kind, size=24)
-        if self._mode == "single_node":
-            header_box.pack_start(self._header_badge, False, False, 0)
+        self._header_badge = BadgeWidget(kind=init_kind, size=18)
 
         title_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        display_hdr = NodeBadgeEngine.clean_node_name(init_badge_src) if self._mode == "single_node" else title
-        self._lbl_title = Gtk.Label(label=display_hdr or title)
-        self._lbl_title.get_style_context().add_class("editor-header-title")
-        self._lbl_title.set_xalign(0.0)
-        self._lbl_title.set_ellipsize(Pango.EllipsizeMode.END)
-        title_col.pack_start(self._lbl_title, False, False, 0)
+        if self._mode == "single_node":
+            inline_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            inline_row.set_valign(Gtk.Align.CENTER)
+            if ": " in (title or ""):
+                prefix, _rest = title.split(": ", 1)
+                self._header_prefix = prefix.strip() + ":"
+                lbl_pre = Gtk.Label(label=self._header_prefix)
+                lbl_pre.get_style_context().add_class("editor-header-prefix")
+                lbl_pre.set_xalign(0.0)
+                inline_row.pack_start(lbl_pre, False, False, 0)
+            inline_row.pack_start(self._header_badge, False, False, 0)
+            display_hdr = NodeBadgeEngine.clean_node_name(init_badge_src) or title
+            self._lbl_title = Gtk.Label(label=display_hdr)
+            self._lbl_title.get_style_context().add_class("editor-header-title")
+            self._lbl_title.set_xalign(0.0)
+            self._lbl_title.set_ellipsize(Pango.EllipsizeMode.END)
+            inline_row.pack_start(self._lbl_title, True, True, 0)
+            title_col.pack_start(inline_row, False, False, 0)
+        else:
+            self._lbl_title = Gtk.Label(label=title)
+            self._lbl_title.get_style_context().add_class("editor-header-title")
+            self._lbl_title.set_xalign(0.0)
+            self._lbl_title.set_ellipsize(Pango.EllipsizeMode.END)
+            title_col.pack_start(self._lbl_title, False, False, 0)
 
         if hint_text:
             lbl_hint = Gtk.Label(label=hint_text)
@@ -593,94 +607,117 @@ class YamlEditorDialog(Gtk.Dialog):
         header_box.pack_start(title_col, True, True, 0)
         content.pack_start(header_box, False, False, 0)
 
-        self._lbl_pos = Gtk.Label(label="Ln 1, Col 1  ·  1 lines")
+        # Padded Code Editor Body
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        body.set_margin_start(16)
+        body.set_margin_end(16)
+        body.set_margin_top(10)
+        body.set_margin_bottom(10)
+
+        self._lbl_pos = Gtk.Label(label="Ln 1, Col 1")
         self._lbl_pos.get_style_context().add_class("editor-status-pos")
-
-        # Morandi YAML Editor
-        self.editor = MorandiCodeEditor(
-            initial_text=self._initial_text,
-            placeholder_text=placeholder_text,
-            on_cursor_changed=self._on_cursor_changed,
-            on_text_changed=self._on_editor_text_changed,
-            on_save_shortcut=None,
-            min_height=330,
-        )
-        content.pack_start(self.editor, True, True, 0)
-
-        # Status bar (Left: feedback / validation, Right: Ln X, Col Y)
-        status_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        status_bar.get_style_context().add_class("editor-status-bar")
+        self._lbl_pos.set_valign(Gtk.Align.CENTER)
+        self._lbl_pos.set_halign(Gtk.Align.END)
 
         self._lbl_status = Gtk.Label(label="")
         self._lbl_status.get_style_context().add_class("editor-status-msg")
         self._lbl_status.set_xalign(0.0)
         self._lbl_status.set_ellipsize(Pango.EllipsizeMode.END)
-        status_bar.pack_start(self._lbl_status, True, True, 0)
+        self._lbl_status.set_no_show_all(True)
 
-        ln, col, total_lines = self.editor.get_cursor_position()
-        self._lbl_pos.set_text(f"Ln {ln}, Col {col}  ·  {total_lines} lines")
-        status_bar.pack_end(self._lbl_pos, False, False, 0)
-        content.pack_start(status_bar, False, False, 0)
+        self.editor = MorandiCodeEditor(
+            initial_text=self._initial_text,
+            placeholder_text=placeholder_text,
+            on_cursor_changed=self._on_cursor_changed,
+            on_text_changed=self._on_editor_text_changed,
+            on_save_shortcut=self._on_save_clicked,
+            min_height=310,
+            gutter_width=40,
+        )
+        body.pack_start(self.editor, True, True, 0)
+        content.pack_start(body, True, True, 0)
 
-        # Bottom action row (Green Save left of Red Reset/Cancel on right)
+        # Full-bleed Bottom Footer: ALL buttons on LEFT (104x38), Ln X, Col Y on RIGHT (NO Cancel button)
         action_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        action_row.get_style_context().add_class("custom-dlg-footer")
+
+        self._btn_save = _make_bilingual_dialog_btn("保存", "Save", "btn-success", min_w=104, icon_name="document-save-symbolic")
+        self._btn_save.connect("clicked", lambda *_: self._on_save_clicked())
+        action_row.pack_start(self._btn_save, False, False, 0)
 
         if self._mode == "rules":
             if self._template_callback:
-                btn_tpl = _make_bilingual_dialog_btn("模板", "Template", "btn-primary", min_w=96, icon_name="document-new-symbolic")
-                btn_tpl.connect("clicked", self._on_template_clicked)
-                action_row.pack_start(btn_tpl, False, False, 0)
-            btn_clear = _make_bilingual_dialog_btn("清空", "Clear", "btn-danger", min_w=92, icon_name="edit-clear-symbolic")
-            btn_clear.connect("clicked", self._on_clear_clicked)
-            action_row.pack_start(btn_clear, False, False, 0)
-
-            action_row.pack_start(Gtk.Box(), True, True, 0)
-
-            self._btn_save = _make_bilingual_dialog_btn("保存", "Save", "btn-success", min_w=110, icon_name="document-save-symbolic")
-            self._btn_save.connect("clicked", lambda *_: self._on_save_clicked())
-            action_row.pack_start(self._btn_save, False, False, 0)
-
-            btn_cancel = _make_bilingual_dialog_btn("取消", "Cancel", "btn-danger", min_w=96, icon_name="window-close-symbolic")
-            btn_cancel.connect("clicked", lambda *_: self.response(Gtk.ResponseType.CANCEL))
-            action_row.pack_start(btn_cancel, False, False, 0)
-
+                self._btn_tpl = _make_bilingual_dialog_btn("模板", "Template", "btn-primary", min_w=104, icon_name="document-new-symbolic")
+                self._btn_tpl.connect("clicked", self._on_template_clicked)
+                action_row.pack_start(self._btn_tpl, False, False, 0)
+            self._btn_clear = _make_bilingual_dialog_btn("清空", "Clear", "btn-danger", min_w=104, icon_name="edit-clear-symbolic")
+            self._btn_clear.connect("clicked", self._on_clear_clicked)
+            action_row.pack_start(self._btn_clear, False, False, 0)
         elif self._mode == "single_node":
-            self._btn_flag = _make_bilingual_dialog_btn("旗帜", "Flag", "btn-primary", min_w=94, icon_name="starred-symbolic")
+            if self._reset_callback is not None:
+                self._btn_reset = _make_bilingual_dialog_btn("重置", "Reset", "btn-danger", min_w=104, icon_name="edit-undo-symbolic")
+                self._btn_reset.connect("clicked", self._on_reset_clicked)
+                action_row.pack_start(self._btn_reset, False, False, 0)
+            self._btn_flag = _make_bilingual_dialog_btn("旗帜", "Flag", "btn-primary", min_w=104, icon_name="starred-symbolic")
             self._flag_popover = FlagPickerPopover(self._btn_flag, self._on_flag_picked)
-            self._btn_flag.connect("clicked", lambda *_: self._flag_popover.popup())
+            self._btn_flag.connect("clicked", lambda *_: (None if self._busy else self._flag_popover.popup()))
             action_row.pack_start(self._btn_flag, False, False, 0)
-
-            action_row.pack_start(Gtk.Box(), True, True, 0)
-
-            self._btn_save = _make_bilingual_dialog_btn("保存", "Save", "btn-success", min_w=110, icon_name="document-save-symbolic")
-            self._btn_save.connect("clicked", lambda *_: self._on_save_clicked())
-            action_row.pack_start(self._btn_save, False, False, 0)
-
-            if self._reset_callback is not None:
-                btn_reset = _make_bilingual_dialog_btn("重置", "Reset", "btn-danger", min_w=96, icon_name="edit-undo-symbolic")
-                btn_reset.connect("clicked", self._on_reset_clicked)
-                action_row.pack_start(btn_reset, False, False, 0)
-
         else:
-            # block mode
-            btn_cancel = _make_bilingual_dialog_btn("取消", "Cancel", "btn-primary", min_w=96, icon_name="window-close-symbolic")
-            btn_cancel.connect("clicked", lambda *_: self.response(Gtk.ResponseType.CANCEL))
-            action_row.pack_start(btn_cancel, False, False, 0)
-
-            action_row.pack_start(Gtk.Box(), True, True, 0)
-
-            self._btn_save = _make_bilingual_dialog_btn("保存", "Save", "btn-success", min_w=110, icon_name="document-save-symbolic")
-            self._btn_save.connect("clicked", lambda *_: self._on_save_clicked())
-            action_row.pack_start(self._btn_save, False, False, 0)
-
             if self._reset_callback is not None:
-                btn_reset = _make_bilingual_dialog_btn("重置", "Reset", "btn-danger", min_w=96, icon_name="edit-undo-symbolic")
-                btn_reset.connect("clicked", self._on_reset_clicked)
-                action_row.pack_start(btn_reset, False, False, 0)
+                self._btn_reset = _make_bilingual_dialog_btn("重置", "Reset", "btn-danger", min_w=104, icon_name="edit-undo-symbolic")
+                self._btn_reset.connect("clicked", self._on_reset_clicked)
+                action_row.pack_start(self._btn_reset, False, False, 0)
+
+        action_row.pack_start(Gtk.Box(), True, True, 0)
+        action_row.pack_start(self._lbl_status, False, False, 0)
+
+        ln, col, _total_lines = self.editor.get_cursor_position()
+        self._lbl_pos.set_text(f"Ln {ln}, Col {col}")
+        action_row.pack_end(self._lbl_pos, False, False, 0)
 
         content.pack_start(action_row, False, False, 0)
+        self.connect("key-press-event", self._on_dialog_key_press)
+        self.connect("delete-event", self._on_dialog_delete_event)
         self.connect("destroy", self._on_destroy)
         content.show_all()
+
+    def _on_dialog_key_press(self, _widget, event):
+        if event.keyval == Gdk.KEY_Escape:
+            if self._busy:
+                return True
+            self.response(Gtk.ResponseType.CANCEL)
+            return True
+        return False
+
+    def _on_dialog_delete_event(self, _widget, _event):
+        if self._busy:
+            return True
+        return False
+
+    def _set_save_btn_labels(self, zh, en):
+        child = self._btn_save.get_child()
+        if isinstance(child, Gtk.Box):
+            for c in child.get_children():
+                if isinstance(c, Gtk.Box):
+                    lbls = [x for x in c.get_children() if isinstance(x, Gtk.Label)]
+                    if len(lbls) >= 2:
+                        lbls[0].set_text(zh)
+                        lbls[1].set_text(en)
+                        break
+
+    def set_busy(self, busy):
+        self._busy = bool(busy)
+        self.editor.text_view.set_editable(not self._busy)
+        for btn in (self._btn_save, self._btn_reset, self._btn_tpl, self._btn_clear, self._btn_flag):
+            if btn is not None:
+                btn.set_sensitive(not self._busy)
+        close_btn = getattr(self, "_titlebar_btn_close", None)
+        if close_btn is not None:
+            close_btn.set_sensitive(not self._busy)
+        if self._busy:
+            self._set_save_btn_labels("校验中", "Validating")
+        else:
+            self._set_save_btn_labels("保存", "Save")
 
     def show_toast(self, msg, is_error=False):
         self.set_status(msg, is_error=is_error)
@@ -692,14 +729,22 @@ class YamlEditorDialog(Gtk.Dialog):
             except Exception:
                 pass
             self._toast_tid = None
+        if is_error and msg:
+            self.set_busy(False)
+            CenterMsgBox.show_error(self, msg, title="校验失败 / Validation Failed")
+            self.editor.text_view.grab_focus()
+            return
         ctx = self._lbl_status.get_style_context()
         ctx.remove_class("editor-status-error")
         ctx.remove_class("editor-status-ok")
         if msg:
-            ctx.add_class("editor-status-error" if is_error else "editor-status-ok")
-        self._lbl_status.set_text(msg or "")
-        if msg and not is_error:
-            self._toast_tid = GLib.timeout_add(3000, lambda: (self._lbl_status.set_text("") or False))
+            ctx.add_class("editor-status-ok")
+            self._lbl_status.set_text(msg)
+            self._lbl_status.show()
+            self._toast_tid = GLib.timeout_add(3000, lambda: (self._lbl_status.hide() or False))
+        else:
+            self._lbl_status.set_text("")
+            self._lbl_status.hide()
 
     def _on_destroy(self, *_args):
         if self._toast_tid is not None:
@@ -709,17 +754,22 @@ class YamlEditorDialog(Gtk.Dialog):
                 pass
             self._toast_tid = None
 
-    def _on_cursor_changed(self, line, col, total_lines):
-        self._lbl_pos.set_text(f"Ln {line}, Col {col}  ·  {total_lines} lines")
+    def _on_cursor_changed(self, line, col, _total_lines):
+        self._lbl_pos.set_text(f"Ln {line}, Col {col}")
+
+    def _sync_single_node_title(self, raw_name):
+        clean_nm = NodeBadgeEngine.clean_node_name(raw_name) or raw_name
+        self._lbl_title.set_text(clean_nm)
+        win_title = f"{self._header_prefix} {clean_nm}" if self._header_prefix else clean_nm
+        self.set_title(win_title)
+        set_dekisugi_titlebar_text(self, win_title)
 
     def _on_editor_text_changed(self, txt):
         if self._mode == "single_node":
             name = extract_name_from_single_node_yaml(txt)
             if name:
                 self._header_badge.set_kind(NodeBadgeEngine.detect_kind(name))
-                clean_nm = NodeBadgeEngine.clean_node_name(name) or name
-                self._lbl_title.set_text(clean_nm)
-                self.set_title(clean_nm)
+                self._sync_single_node_title(name)
 
     def _on_flag_picked(self, kind, _code, emoji, _zh, _en):
         cur_txt = self.editor.get_text()
@@ -727,31 +777,51 @@ class YamlEditorDialog(Gtk.Dialog):
         self.editor.set_text(updated_yaml, clear_undo=False)
         if updated_name:
             self._header_badge.set_kind(kind)
-            clean_nm = NodeBadgeEngine.clean_node_name(updated_name) or updated_name
-            self._lbl_title.set_text(clean_nm)
-            self.set_title(clean_nm)
-        self.set_status(f"已更新节点旗帜 / Flag applied: {emoji}", is_error=False)
+            self._sync_single_node_title(updated_name)
+        self.editor.text_view.grab_focus()
+
+    def _confirm_replace_if_modified(self, target_text, is_reset):
+        cur = (self.editor.get_text() or "").strip()
+        tgt = (target_text or "").strip()
+        if not cur or cur == tgt:
+            return True
+        if is_reset:
+            msg = "当前编辑器已有修改，是否重置为初始内容？\nReset current editor content to its initial state?"
+            title = "重置确认 / Confirm Reset"
+        else:
+            msg = "当前编辑器已有内容，是否用示例模板替换？\nReplace current editor content with template?"
+            title = "插入模板 / Insert Template"
+        return CenterMsgBox.show(self, msg, title=title, buttons="yesno", icon="question") == "yes"
 
     def _on_template_clicked(self, _btn):
-        if not self._template_callback:
+        if self._busy or not self._template_callback:
             return
         tpl = self._template_callback() or ""
+        if not self._confirm_replace_if_modified(tpl, is_reset=False):
+            return
         self.editor.set_text(tpl, clear_undo=False)
-        self.set_status("已插入模板（可 Ctrl+Z 撤销）/ Template inserted", is_error=False)
+        self.editor.text_view.grab_focus()
 
     def _on_clear_clicked(self, _btn):
+        if self._busy:
+            return
         self.editor.set_text("", clear_undo=False)
-        self.set_status("已清空（保存后清除该覆写）/ Cleared (Save to remove override)", is_error=False)
+        self.editor.text_view.grab_focus()
 
     def _on_reset_clicked(self, _btn):
-        if not self._reset_callback:
+        if self._busy or not self._reset_callback:
             return
         val = self._reset_callback()
-        if val is not None:
-            self.editor.set_text(val, clear_undo=False)
-            self.set_status("已加载默认内容（点击保存生效）/ Reset loaded", is_error=False)
+        if val is None:
+            return
+        if not self._confirm_replace_if_modified(val, is_reset=True):
+            return
+        self.editor.set_text(val, clear_undo=False)
+        self.editor.text_view.grab_focus()
 
     def _on_save_clicked(self):
+        if self._busy:
+            return
         txt = self.editor.get_text()
         if not self._save_callback:
             self.saved_ok = True

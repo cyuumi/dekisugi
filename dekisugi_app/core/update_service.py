@@ -880,7 +880,7 @@ class UpdateService:
 
         dlg = Gtk.Dialog(title="正在更新 / Updating Dekisugi", modal=True)
         dlg.get_style_context().add_class("msgbox-dialog")
-        attach_dialog_to_parent(dlg, win)
+        attach_dialog_to_parent(dlg, win, show_close=False)
         dlg.set_default_size(460, 195)
         dlg.set_deletable(False)
 

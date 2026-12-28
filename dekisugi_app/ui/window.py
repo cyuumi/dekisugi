@@ -35,8 +35,6 @@ from dekisugi_app.common.theme import (
     SVG_NODES,
     SVG_UPDATE,
     SVG_WEBUI,
-    SVG_WIN_CLOSE,
-    SVG_WIN_MINIMIZE,
     _hex_to_rgb,
 )
 from dekisugi_app.core.clash_api import ClashApiClient
@@ -48,7 +46,7 @@ from dekisugi_app.core.yaml_config import load_settings_global
 from dekisugi_app.steam.gamepad import GamepadController
 from dekisugi_app.ui.advanced_mixin import AdvancedViewMixin
 from dekisugi_app.ui.dashboard_mixin import DashboardMixin
-from dekisugi_app.ui.dialogs import CenterMsgBox, ExitConfirmDialog
+from dekisugi_app.ui.dialogs import CenterMsgBox, ExitConfirmDialog, build_dekisugi_titlebar
 from dekisugi_app.ui.gamemode_mixin import GameModeMixin
 from dekisugi_app.ui.gtk_compat import (
     GLib,
@@ -78,58 +76,14 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
 
         if not self.is_game_mode:
             self.get_style_context().add_class("dekisugi-desktop-win")
-            hb = Gtk.HeaderBar()
-            hb.set_show_close_button(False)
-            hb.set_custom_title(Gtk.Box())
-            hb.get_style_context().add_class("titlebar")
-            hb.get_style_context().add_class("dekisugi-titlebar")
-
-            sf = _get_ui_scale_factor(self)
-            title_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-            title_box.set_valign(Gtk.Align.CENTER)
-            icon_path = os.path.join(BASE_DIR, "dekisugi.png")
-            if os.path.exists(icon_path):
-                try:
-                    pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(icon_path, 16 * sf, 16 * sf, True)
-                    surf_ico = Gdk.cairo_surface_create_from_pixbuf(pb, sf, None)
-                    img_ico = Gtk.Image.new_from_surface(surf_ico)
-                    img_ico.set_valign(Gtk.Align.CENTER)
-                    title_box.pack_start(img_ico, False, False, 0)
-                except Exception:
-                    pass
-            lbl_title = Gtk.Label(label="Dekisugi Control Panel")
-            lbl_title.get_style_context().add_class("dekisugi-titlebar-label")
-            lbl_title.set_valign(Gtk.Align.CENTER)
-            title_box.pack_start(lbl_title, False, False, 0)
-            hb.pack_start(title_box)
-
-            btn_close = Gtk.Button()
-            btn_close.set_can_focus(False)
-            btn_close.get_style_context().add_class("win-ctrl-btn")
-            btn_close.get_style_context().add_class("win-ctrl-close")
-            img_close = Gtk.Image()
-            surf_close_norm = render_svg_surface(SVG_WIN_CLOSE, "#3A4149", 12, scale_factor=sf)
-            surf_close_hov = render_svg_surface(SVG_WIN_CLOSE, "#FFFFFF", 12, scale_factor=sf)
-            if surf_close_norm:
-                img_close.set_from_surface(surf_close_norm)
-            btn_close.add(img_close)
-            btn_close.connect("enter-notify-event", lambda *_: (surf_close_hov and img_close.set_from_surface(surf_close_hov)) or False)
-            btn_close.connect("leave-notify-event", lambda *_: (surf_close_norm and img_close.set_from_surface(surf_close_norm)) or False)
-            btn_close.connect("clicked", lambda _: self._on_delete_event(self, None))
-
-            btn_min = Gtk.Button()
-            btn_min.set_can_focus(False)
-            btn_min.get_style_context().add_class("win-ctrl-btn")
-            surf_min = render_svg_surface(SVG_WIN_MINIMIZE, "#3A4149", 12, scale_factor=sf)
-            if surf_min:
-                btn_min.add(Gtk.Image.new_from_surface(surf_min))
-            btn_min.connect("clicked", lambda _: self.iconify())
-
-            hb.pack_end(btn_close)
-            hb.pack_end(btn_min)
-
-            self.set_titlebar(hb)
-            hb.show_all()
+            build_dekisugi_titlebar(
+                self,
+                "Dekisugi Control Panel",
+                show_minimize=True,
+                show_maximize=False,
+                show_close=True,
+                on_close=lambda: self._on_delete_event(self, None),
+            )
         phys_w, phys_h, res_src = self._detect_active_resolution()
         self._log_hotplug(f"Window init: active resolution = {phys_w}x{phys_h} ({res_src}), game_mode={self.is_game_mode}")
 
