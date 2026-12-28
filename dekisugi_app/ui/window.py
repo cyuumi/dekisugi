@@ -615,6 +615,7 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
     def _make_two_line_btn(self, zh, en, css_class, callback, icon_name=None):
         btn = Gtk.Button()
         btn.get_style_context().add_class(css_class)
+        btn.set_size_request(-1, 39)
         
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         box.set_halign(Gtk.Align.CENTER)

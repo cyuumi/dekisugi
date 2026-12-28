@@ -607,6 +607,7 @@ button.btn-success label.btn-lbl-zh,
 button.btn-outline label.btn-lbl-zh,
 button.btn-outline-dark label.btn-lbl-zh,
 button.btn-outline-primary label.btn-lbl-zh,
+button.btn-repair label.btn-lbl-zh,
 button.msgbox-btn label.btn-lbl-zh {
     font-weight: bold;
     font-size: 12px;
@@ -619,6 +620,7 @@ button.btn-success label.btn-lbl-en,
 button.btn-outline label.btn-lbl-en,
 button.btn-outline-dark label.btn-lbl-en,
 button.btn-outline-primary label.btn-lbl-en,
+button.btn-repair label.btn-lbl-en,
 button.msgbox-btn label.btn-lbl-en {
     font-weight: normal;
     font-size: 9px;
@@ -1471,8 +1473,8 @@ dialog.msgbox-dialog, .msgbox-dialog {
 }
 button.msgbox-btn {
     border-radius: 8px;
-    padding: 4px 12px;
-    min-height: 34px;
+    padding: 2px 12px;
+    min-height: 26px;
     margin: 0px 2px 2px 0px;
     background-image: none;
     border: 1px solid #201C30;
@@ -1547,7 +1549,7 @@ progressbar.update-progress-bar progress {
     background-color: #527B5C;
     border: 1px solid #201C30;
     border-radius: 7px;
-    padding: 2px 10px;
+    padding: 0px 7px;
     min-height: 26px;
     margin: 0px 2px 2px 0px;
     box-shadow: 2px 2px 0px #201C30;
@@ -1614,8 +1616,8 @@ button.btn-repair {
     background-color: #B87B3B;
     border: 1px solid #201C30;
     border-radius: 8px;
-    padding: 4px 12px;
-    min-height: 28px;
+    padding: 2px 12px;
+    min-height: 26px;
     margin: 0px 2px 2px 0px;
     box-shadow: 2px 2px 0px #201C30;
     transition: all 80ms ease;
@@ -1639,8 +1641,8 @@ button.eye-btn-closed {
     border: 1px solid #201C30;
     border-radius: 6px;
     min-width: 30px;
-    min-height: 26px;
-    padding: 0px 6px;
+    min-height: 24px;
+    padding: 0px;
     margin: 0px 2px 2px 0px;
     box-shadow: 2px 2px 0px #201C30;
     transition: all 80ms ease;
@@ -1659,8 +1661,8 @@ button.eye-btn-open {
     border: 1px solid #201C30;
     border-radius: 6px;
     min-width: 30px;
-    min-height: 26px;
-    padding: 0px 6px;
+    min-height: 24px;
+    padding: 0px;
     margin: 0px 2px 2px 0px;
     box-shadow: 2px 2px 0px #201C30;
     transition: all 80ms ease;
@@ -1678,8 +1680,8 @@ button.eye-btn-open:active {
     background-color: #465463;
     border: 1px solid #201C30;
     border-radius: 8px;
-    padding: 4px 10px 4px 12px;
-    min-height: 40px;
+    padding: 3px 10px 3px 12px;
+    min-height: 36px;
     margin: 0px 2px 2px 0px;
     box-shadow: 2px 2px 0px #201C30;
     transition: all 100ms ease;
@@ -1819,9 +1821,9 @@ dialog.morandi-dialog .dialog-vbox {
     margin: 1px 0px;
 }
 button.btn-import-add {
-    min-height: 28px;
+    min-height: 31px;
     padding: 2px 12px;
-    border-radius: 7px;
+    border-radius: 8px;
 }
 button.btn-import-add label {
     font-size: 11.5px;
@@ -3245,8 +3247,8 @@ dialog.msgbox-dialog, .msgbox-dialog, dialog.msgbox-dialog .dialog-vbox {
 }
 button.msgbox-btn {
     border-radius: 10px;
-    padding: 4px 12px;
-    min-height: 36px;
+    padding: 2px 12px;
+    min-height: 26px;
     background-image: none;
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
 }
@@ -3413,23 +3415,23 @@ button.role-pill-entry { background-color: #EBF2F8; border-color: #BCD0E4; }
 button.role-pill-exit { background-color: #F9ECEF; border-color: #E2C0C8; }
 button.udp-pill-on { background-color: #E7F3EA; border: 1px solid #B8D7C0; color: #2E6A42; }
 button.udp-pill-off { background-color: #EFECE5; border: 1px solid #D8D4C8; color: #888D94; }
-.btn-custom-nodes { background-color: #527B5C; border: 1px solid #201C30; border-radius: 7px; padding: 2px 10px; min-height: 26px; }
+.btn-custom-nodes { background-color: #527B5C; border: 1px solid #201C30; border-radius: 7px; padding: 0px 7px; min-height: 26px; }
 .btn-custom-nodes label { color: #FFFFFF; }
 .btn-custom-nodes .custom-btn-zh { font-size: 11px; font-weight: bold; color: #FFFFFF; }
 .btn-custom-nodes label.custom-count-badge,
 .custom-count-badge { background-color: #FFFFFF; color: #2E5238; border-radius: 99px; padding: 0px 5px; min-width: 18px; min-height: 16px; font-size: 10.5px; font-weight: bold; }
 .btn-custom-nodes:disabled label.custom-count-badge,
 .btn-custom-nodes:disabled .custom-count-badge { color: #8A919B; background-color: rgba(255, 255, 255, 0.55); }
-button.btn-import-add { min-height: 28px; padding: 2px 12px; border-radius: 7px; }
+button.btn-import-add { min-height: 31px; padding: 2px 12px; border-radius: 8px; }
 button.btn-import-add label { font-size: 11.5px; font-weight: bold; color: #FFFFFF; }
 switch.card-mini-switch { min-width: 30px; min-height: 16px; border-radius: 10px; }
 switch.card-mini-switch slider { min-width: 12px; min-height: 12px; border-radius: 8px; margin: 1px; }
-.override-block-chip { background-color: #465463; border: 1px solid #201C30; border-radius: 8px; padding: 4px 10px 4px 12px; min-height: 40px; }
+.override-block-chip { background-color: #465463; border: 1px solid #201C30; border-radius: 8px; padding: 3px 10px 3px 12px; min-height: 36px; }
 .override-chip-lbl { font-size: 12.5px; font-weight: bold; color: #FFFFFF; }
 .override-block-chip switch.override-block-switch { background-color: #6C7886; border: 1px solid rgba(255, 255, 255, 0.22); min-width: 36px; min-height: 20px; }
 .override-block-chip switch.override-block-switch:hover { background-color: #7A8796; }
 .override-block-chip switch.override-block-switch:checked { background-color: #5EA36E; border-color: rgba(255, 255, 255, 0.25); }
-button.btn-repair { background-color: #B87B3B; border: 1px solid #201C30; border-radius: 8px; padding: 4px 12px; }
+button.btn-repair { background-color: #B87B3B; border: 1px solid #201C30; border-radius: 8px; padding: 2px 12px; min-height: 26px; }
 button.eye-btn-closed { background-color: #527B5C; border: 1px solid #201C30; border-radius: 6px; }
 button.eye-btn-open { background-color: #923D4D; border: 1px solid #201C30; border-radius: 6px; }
 switch.green-switch:checked { background-color: #527B5C; border-color: #3F6146; }

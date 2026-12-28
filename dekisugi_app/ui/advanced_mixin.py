@@ -93,26 +93,27 @@ class AdvancedViewMixin:
         self._adv_left_col = left_col
 
         overlay_ports, content_ports, _ = self._make_card_container("端口与控制接口 / Ports & Controller")
-        content_ports.set_spacing(12)
-        content_ports.set_margin_start(14)
-        content_ports.set_margin_end(14)
-        content_ports.set_margin_top(14)
+        content_ports.set_spacing(0)
+        content_ports.set_margin_start(16)
+        content_ports.set_margin_end(16)
+        content_ports.set_margin_top(16)
         content_ports.set_margin_bottom(12)
 
-        self._adv_entry_mixed = self._adv_add_inline_field(content_ports, "Mixed Port:", "")
-        self._adv_entry_redir = self._adv_add_inline_field(content_ports, "Redir Port:", "")
-        self._adv_entry_tproxy = self._adv_add_inline_field(content_ports, "TProxy Port:", "")
-        self._adv_entry_ctrl = self._adv_add_inline_field(content_ports, "UI Controller:", "")
+        form_ports = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=25)
+        self._adv_entry_mixed = self._adv_add_inline_field(form_ports, "Mixed Port:", "")
+        self._adv_entry_redir = self._adv_add_inline_field(form_ports, "Redir Port:", "")
+        self._adv_entry_tproxy = self._adv_add_inline_field(form_ports, "TProxy Port:", "")
+        self._adv_entry_ctrl = self._adv_add_inline_field(form_ports, "UI Controller:", "")
 
         # Secret + Eye toggle button
         secret_row = self._adv_make_inline_secret_row()
-        content_ports.pack_start(secret_row, False, False, 0)
+        form_ports.pack_start(secret_row, False, False, 0)
+        content_ports.pack_start(form_ports, False, False, 0)
 
         content_ports.pack_start(Gtk.Box(), True, True, 0)
 
         btn_row_ports = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         btn_row_ports.set_homogeneous(True)
-        btn_row_ports.set_margin_top(6)
         self._adv_btn_save_ports = self._make_two_line_btn(
             "保存", "Save", "btn-success", self._adv_on_save_ports, "document-save-symbolic"
         )
@@ -132,14 +133,14 @@ class AdvancedViewMixin:
 
         # Top Card: 2x2 Block Overrides (dark slate-navy chiclet chips)
         overlay_blocks, content_blocks, _ = self._make_card_container("配置块覆写 / Block Overrides")
-        content_blocks.set_margin_start(14)
-        content_blocks.set_margin_end(14)
-        content_blocks.set_margin_top(14)
-        content_blocks.set_margin_bottom(12)
+        content_blocks.set_margin_start(16)
+        content_blocks.set_margin_end(16)
+        content_blocks.set_margin_top(16)
+        content_blocks.set_margin_bottom(14)
 
         grid = Gtk.Grid()
-        grid.set_row_spacing(10)
-        grid.set_column_spacing(10)
+        grid.set_row_spacing(12)
+        grid.set_column_spacing(12)
         grid.set_column_homogeneous(True)
         grid.set_margin_top(0)
 
@@ -154,9 +155,9 @@ class AdvancedViewMixin:
         # Bottom Card: Network Repair
         overlay_repair, content_repair, _ = self._make_card_container("网络与连接修复 / Network Repair")
         content_repair.set_spacing(8)
-        content_repair.set_margin_start(14)
-        content_repair.set_margin_end(14)
-        content_repair.set_margin_top(14)
+        content_repair.set_margin_start(16)
+        content_repair.set_margin_end(16)
+        content_repair.set_margin_top(16)
         content_repair.set_margin_bottom(12)
         lbl_repair_desc = Gtk.Label(
             label="遇到局域网/手机互联失败、切换异常或代理残留时，一键刷新 DNS、断开旧连接并校准系统代理。\n"
@@ -174,6 +175,7 @@ class AdvancedViewMixin:
 
         self._adv_btn_repair = Gtk.Button()
         self._adv_btn_repair.get_style_context().add_class("btn-repair")
+        self._adv_btn_repair.set_size_request(-1, 39)
         rep_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         rep_inner.set_halign(Gtk.Align.CENTER)
         surf = render_svg_surface(SVG_WRENCH, "#FFFFFF", 16)
@@ -191,6 +193,11 @@ class AdvancedViewMixin:
         self._adv_btn_repair.connect("clicked", self._adv_on_repair_network)
         content_repair.pack_start(self._adv_btn_repair, False, False, 0)
 
+        adv_bottom_sg = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.VERTICAL)
+        adv_bottom_sg.add_widget(self._adv_btn_save_ports)
+        adv_bottom_sg.add_widget(self._adv_btn_reset_ports)
+        adv_bottom_sg.add_widget(self._adv_btn_repair)
+
         right_col.pack_start(overlay_repair, True, True, 0)
 
         root.pack_start(left_col, True, True, 0)
@@ -205,7 +212,7 @@ class AdvancedViewMixin:
         lbl.get_style_context().add_class("adv-field-label")
         lbl.set_xalign(0.0)
         lbl.set_width_chars(11)
-        lbl.set_size_request(86, -1)
+        lbl.set_size_request(92, -1)
         row.pack_start(lbl, False, False, 0)
 
         entry = Gtk.Entry()
@@ -221,7 +228,7 @@ class AdvancedViewMixin:
         lbl.get_style_context().add_class("adv-field-label")
         lbl.set_xalign(0.0)
         lbl.set_width_chars(11)
-        lbl.set_size_request(86, -1)
+        lbl.set_size_request(92, -1)
         row.pack_start(lbl, False, False, 0)
 
         right = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -229,10 +236,11 @@ class AdvancedViewMixin:
         self._adv_entry_secret.set_visibility(False)
         self._adv_entry_secret.set_invisible_char("•")
         self._adv_entry_secret.set_hexpand(True)
+        self._adv_entry_secret.set_valign(Gtk.Align.CENTER)
         right.pack_start(self._adv_entry_secret, True, True, 0)
 
         self._adv_btn_eye = Gtk.Button()
-        self._adv_btn_eye.set_size_request(32, 28)
+        self._adv_btn_eye.set_size_request(34, 28)
         self._adv_btn_eye.set_valign(Gtk.Align.CENTER)
         self._adv_btn_eye.set_tooltip_text("显示或隐藏 Secret / Toggle visibility")
         self._adv_btn_eye.connect("clicked", self._adv_on_toggle_eye)

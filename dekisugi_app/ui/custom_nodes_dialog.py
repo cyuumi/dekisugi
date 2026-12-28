@@ -392,7 +392,7 @@ class CustomNodesDialog(Gtk.Dialog):
         self._btn_add = Gtk.Button(label="+ 解析添加 / Add")
         self._btn_add.get_style_context().add_class("btn-success")
         self._btn_add.get_style_context().add_class("btn-import-add")
-        self._btn_add.set_size_request(136, 30)
+        self._btn_add.set_size_request(142, 39)
         self._btn_add.set_valign(Gtk.Align.CENTER)
         self._btn_add.connect("clicked", self._on_import_add)
         imp_bar.pack_end(self._btn_add, False, False, 0)
@@ -467,11 +467,11 @@ class CustomNodesDialog(Gtk.Dialog):
         self._lbl_status.set_ellipsize(Pango.EllipsizeMode.END)
         footer.pack_start(self._lbl_status, True, True, 0)
 
-        self._btn_apply = _make_bilingual_dialog_btn("保存并生效", "Save & Apply", "btn-success", min_w=152, icon_name="document-save-symbolic")
+        self._btn_apply = _make_bilingual_dialog_btn("保存并生效", "Save & Apply", "btn-success", min_w=166, icon_name="document-save-symbolic")
         self._btn_apply.connect("clicked", self._on_save_apply)
         footer.pack_start(self._btn_apply, False, False, 0)
 
-        self._btn_cancel = _make_bilingual_dialog_btn("取消", "Cancel", "btn-danger", min_w=96, icon_name="window-close-symbolic")
+        self._btn_cancel = _make_bilingual_dialog_btn("取消", "Cancel", "btn-danger", min_w=102, icon_name="window-close-symbolic")
         self._btn_cancel.connect("clicked", lambda *_: (None if self._busy else self.response(Gtk.ResponseType.CANCEL)))
         footer.pack_start(self._btn_cancel, False, False, 0)
         content.pack_start(footer, False, False, 0)

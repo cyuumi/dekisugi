@@ -428,7 +428,7 @@ class DashboardMixin:
         lbl_en = Gtk.Label(label="Enhanced Mode Settings")
         lbl_en.get_style_context().add_class("card-title-en")
         lbl_en.set_xalign(0.0)
-        lbl_en.set_margin_bottom(2)
+        lbl_en.set_margin_bottom(6)
         content.pack_start(lbl_en, False, False, 0)
         self._enhanced_card_subtitle = lbl_en
 
@@ -439,7 +439,7 @@ class DashboardMixin:
             ("额外地址:", "Extra URL:", 2, "请输入额外地址 (Enter Extra URL)"),
         ]
         for lbl_zh_text, lbl_en_text, idx, placeholder in fields:
-            row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
             
             lbl_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
             lbl_zh = Gtk.Label(label=lbl_zh_text)
@@ -451,7 +451,9 @@ class DashboardMixin:
             lbl_box.pack_start(lbl_zh, False, False, 0)
             lbl_box.pack_start(lbl_en_f, False, False, 0)
             if idx == 0:
+                lbl_box.set_margin_top(2)
                 hdr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                hdr_row.set_margin_bottom(3)
                 hdr_row.pack_start(lbl_box, True, True, 0)
                 self.btn_custom_nodes = self._build_custom_nodes_btn()
                 hdr_row.pack_end(self.btn_custom_nodes, False, False, 0)
@@ -469,7 +471,7 @@ class DashboardMixin:
             elif idx == 2: self.entry_url_sub2 = entry
             row.pack_start(entry, False, False, 0)
             if idx < 2:
-                row.set_margin_bottom(3)
+                row.set_margin_bottom(10)
             content.pack_start(row, False, False, 0)
 
         # 弹性间距：将底部操作按钮推至卡片底部，与右侧启停控制按钮绝对对齐
@@ -495,7 +497,8 @@ class DashboardMixin:
     def _build_custom_nodes_btn(self):
         btn = Gtk.Button()
         btn.get_style_context().add_class("btn-custom-nodes")
-        btn.set_valign(Gtk.Align.CENTER)
+        btn.set_valign(Gtk.Align.START)
+        btn.set_size_request(158, 30)
         inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         surf = render_svg_surface(SVG_LINK, "#FFFFFF", 14)
         if surf is not None:
@@ -594,10 +597,12 @@ class DashboardMixin:
         lbl_nat_en = Gtk.Label(label="Original Mode Settings")
         lbl_nat_en.get_style_context().add_class("card-title-en")
         lbl_nat_en.set_xalign(0.0)
-        lbl_nat_en.set_margin_bottom(2)
+        lbl_nat_en.set_margin_bottom(6)
         content_native.pack_start(lbl_nat_en, False, False, 0)
 
         lbl_nat_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        lbl_nat_box.set_margin_top(2)
+        lbl_nat_box.set_margin_bottom(3)
         lbl_nat = Gtk.Label(label="原生订阅地址:")
         lbl_nat.get_style_context().add_class("field-label-zh")
         lbl_nat.set_xalign(0.0)
@@ -615,7 +620,7 @@ class DashboardMixin:
         content_native.pack_start(self.native_entry, False, False, 0)
 
         self.btn_pull_native = self._make_two_line_btn("下载原生配置", "Download Config", "btn-primary", self._on_pull_native, "folder-download-symbolic")
-        self.btn_pull_native.set_margin_top(4)
+        self.btn_pull_native.set_margin_top(6)
         content_native.pack_start(self.btn_pull_native, False, False, 0)
         col.pack_start(overlay_native, False, False, 0)
 
@@ -727,6 +732,7 @@ class DashboardMixin:
 
         # 动态启动/停止按钮
         self.btn_toggle_engine = Gtk.Button()
+        self.btn_toggle_engine.set_size_request(-1, 39)
         box_t = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         box_t.set_halign(Gtk.Align.CENTER)
         box_t.set_valign(Gtk.Align.CENTER)

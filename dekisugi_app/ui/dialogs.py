@@ -99,6 +99,7 @@ class CodeEditorDialog(Gtk.Dialog):
 
         btn_save = Gtk.Button()
         btn_save.get_style_context().add_class("btn-primary")
+        btn_save.set_size_request(104, 39)
         btn_save.connect("clicked", self._on_save)
         sg.add_widget(btn_save)
 
@@ -113,6 +114,7 @@ class CodeEditorDialog(Gtk.Dialog):
 
         btn_restore = Gtk.Button()
         btn_restore.get_style_context().add_class("btn-danger")
+        btn_restore.set_size_request(104, 39)
         btn_restore.connect("clicked", self._on_restore)
         sg.add_widget(btn_restore)
 
@@ -396,7 +398,7 @@ def _make_bilingual_dialog_btn(zh_label, en_label, style_class, min_w=114, icon_
     btn = Gtk.Button()
     btn.get_style_context().add_class("msgbox-btn")
     btn.get_style_context().add_class(style_class)
-    btn.set_size_request(min_w, 38)
+    btn.set_size_request(min_w, 39)
 
     hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
     hbox.set_halign(Gtk.Align.CENTER)
