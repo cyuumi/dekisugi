@@ -89,10 +89,9 @@ class RoleCyclePill(Gtk.Button):
         ctx = self.get_style_context()
         for _, _, cls_name, _ in _ROLE_META.values():
             ctx.remove_class(cls_name)
-        _, text, cls_name, tip = _ROLE_META[self._role]
+        _, text, cls_name, _ = _ROLE_META[self._role]
         ctx.add_class(cls_name)
         self._lbl.set_text(text)
-        self.set_tooltip_text(f"{tip}\n点击切换：直连 -> 前置 Entry -> 落地 Exit")
         self._dot.queue_draw()
 
     def set_role(self, role):
@@ -129,11 +128,9 @@ class UdpPillButton(Gtk.Button):
         if self._enabled:
             ctx.add_class("udp-pill-on")
             self._lbl.set_text("UDP ON")
-            self.set_tooltip_text("UDP 已开启 / UDP enabled (click to disable)")
         else:
             ctx.add_class("udp-pill-off")
             self._lbl.set_text("UDP OFF")
-            self.set_tooltip_text("UDP 已关闭 / UDP disabled (click to enable)")
 
     def _on_clicked(self, _btn):
         self._enabled = not self._enabled
@@ -257,14 +254,12 @@ class CustomNodeCard(Gtk.Frame):
         btn_edit = Gtk.Button(label="编辑 Edit")
         btn_edit.get_style_context().add_class("btn-primary")
         btn_edit.get_style_context().add_class("custom-card-action-btn")
-        btn_edit.set_tooltip_text("编辑节点 YAML / Edit YAML")
         btn_edit.connect("clicked", lambda *_: self._on_edit and self._on_edit(self.entry))
         actions.pack_start(btn_edit, True, True, 0)
 
         btn_del = Gtk.Button(label="删除 Del")
         btn_del.get_style_context().add_class("btn-danger")
         btn_del.get_style_context().add_class("custom-card-action-btn")
-        btn_del.set_tooltip_text("删除此节点 / Delete node")
         btn_del.connect("clicked", lambda *_: self._on_delete and self._on_delete(self.entry))
         actions.pack_start(btn_del, True, True, 0)
 
