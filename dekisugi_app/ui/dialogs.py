@@ -210,6 +210,7 @@ def build_dekisugi_titlebar(window, title, show_minimize=False, show_maximize=Fa
     window._titlebar_label = lbl_title
 
     if show_close:
+        hb.get_style_context().add_class("has-close-btn")
         btn_close = Gtk.Button()
         btn_close.set_can_focus(False)
         btn_close.get_style_context().add_class("win-ctrl-btn")

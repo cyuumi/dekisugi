@@ -14,7 +14,7 @@ dialog.csd.msgbox-dialog {
 }
 window.dekisugi-desktop-win.csd > decoration,
 dialog.csd > decoration {
-    background-color: #ECEAE4;
+    background-color: transparent;
     background-image: none;
     border-radius: 8px;
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22), 0 0 0 1px rgba(32, 28, 48, 0.16);
@@ -70,6 +70,12 @@ headerbar.dekisugi-titlebar.titlebar:backdrop {
     padding: 0px 0px 0px 10px;
     margin: 0px;
 }
+headerbar.dekisugi-titlebar.has-close-btn,
+headerbar.dekisugi-titlebar.titlebar.has-close-btn,
+headerbar.dekisugi-titlebar.has-close-btn:backdrop,
+headerbar.dekisugi-titlebar.titlebar.has-close-btn:backdrop {
+    border-radius: 8px 16px 0px 0px;
+}
 headerbar.dekisugi-titlebar .dekisugi-titlebar-label {
     font-size: 12px;
     font-weight: 500;
@@ -99,13 +105,16 @@ headerbar.dekisugi-titlebar button.win-ctrl-btn:active {
 }
 headerbar.dekisugi-titlebar button.win-ctrl-close,
 headerbar.dekisugi-titlebar button.win-ctrl-close:backdrop {
+    background-color: #ECEAE4;
     border-radius: 0px 8px 0px 0px;
 }
-headerbar.dekisugi-titlebar button.win-ctrl-close:hover {
+headerbar.dekisugi-titlebar button.win-ctrl-close:hover,
+headerbar.dekisugi-titlebar button.win-ctrl-close:hover:backdrop {
     background-color: #923D4D;
     color: #FFFFFF;
 }
-headerbar.dekisugi-titlebar button.win-ctrl-close:active {
+headerbar.dekisugi-titlebar button.win-ctrl-close:active,
+headerbar.dekisugi-titlebar button.win-ctrl-close:active:backdrop {
     background-color: #7D3241;
     color: #FFFFFF;
 }
@@ -119,12 +128,20 @@ window.csd.maximized headerbar.dekisugi-titlebar,
 dialog.csd.maximized headerbar.dekisugi-titlebar,
 window.csd.maximized headerbar.dekisugi-titlebar.titlebar,
 dialog.csd.maximized headerbar.dekisugi-titlebar.titlebar,
+window.csd.maximized headerbar.dekisugi-titlebar.has-close-btn,
+dialog.csd.maximized headerbar.dekisugi-titlebar.has-close-btn,
+window.csd.maximized headerbar.dekisugi-titlebar.titlebar.has-close-btn,
+dialog.csd.maximized headerbar.dekisugi-titlebar.titlebar.has-close-btn,
+window.csd.maximized headerbar.dekisugi-titlebar.has-close-btn:backdrop,
+dialog.csd.maximized headerbar.dekisugi-titlebar.has-close-btn:backdrop,
+window.csd.maximized headerbar.dekisugi-titlebar.titlebar.has-close-btn:backdrop,
+dialog.csd.maximized headerbar.dekisugi-titlebar.titlebar.has-close-btn:backdrop,
 window.csd.maximized headerbar.dekisugi-titlebar button.win-ctrl-close,
 dialog.csd.maximized headerbar.dekisugi-titlebar button.win-ctrl-close {
     border-radius: 0px;
 }
 window.csd > decoration {
-    background-color: #ECEAE4;
+    background-color: transparent;
     background-image: none;
     border-radius: 8px;
     color: #2D3339;
@@ -3371,7 +3388,7 @@ dialog.csd .msgbox-footer {
     background-color: transparent;
 }
 dialog.csd > decoration {
-    background-color: #ECEAE4;
+    background-color: transparent;
     border-radius: 8px;
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28), 0 0 0 1px rgba(32, 28, 48, 0.18);
 }
@@ -3388,6 +3405,12 @@ headerbar.dekisugi-titlebar.titlebar:backdrop {
     min-height: 30px;
     padding: 0px 0px 0px 10px;
     margin: 0px;
+}
+headerbar.dekisugi-titlebar.has-close-btn,
+headerbar.dekisugi-titlebar.titlebar.has-close-btn,
+headerbar.dekisugi-titlebar.has-close-btn:backdrop,
+headerbar.dekisugi-titlebar.titlebar.has-close-btn:backdrop {
+    border-radius: 8px 16px 0px 0px;
 }
 headerbar.dekisugi-titlebar .dekisugi-titlebar-label {
     font-size: 12px;
@@ -3407,14 +3430,24 @@ headerbar.dekisugi-titlebar button.win-ctrl-btn {
 }
 headerbar.dekisugi-titlebar button.win-ctrl-btn:hover { background-color: #DFDDD5; }
 headerbar.dekisugi-titlebar button.win-ctrl-btn:active { background-color: #D5D2C8; }
-headerbar.dekisugi-titlebar button.win-ctrl-close { border-radius: 0px 8px 0px 0px; }
-headerbar.dekisugi-titlebar button.win-ctrl-close:hover { background-color: #923D4D; color: #FFFFFF; }
-headerbar.dekisugi-titlebar button.win-ctrl-close:active { background-color: #7D3241; color: #FFFFFF; }
+headerbar.dekisugi-titlebar button.win-ctrl-close,
+headerbar.dekisugi-titlebar button.win-ctrl-close:backdrop {
+    background-color: #ECEAE4;
+    border-radius: 0px 8px 0px 0px;
+}
+headerbar.dekisugi-titlebar button.win-ctrl-close:hover,
+headerbar.dekisugi-titlebar button.win-ctrl-close:hover:backdrop { background-color: #923D4D; color: #FFFFFF; }
+headerbar.dekisugi-titlebar button.win-ctrl-close:active,
+headerbar.dekisugi-titlebar button.win-ctrl-close:active:backdrop { background-color: #7D3241; color: #FFFFFF; }
 dialog.csd.maximized,
 dialog.csd.maximized > decoration,
 dialog.csd.maximized .custom-dlg-footer,
 dialog.csd.maximized headerbar.dekisugi-titlebar,
 dialog.csd.maximized headerbar.dekisugi-titlebar.titlebar,
+dialog.csd.maximized headerbar.dekisugi-titlebar.has-close-btn,
+dialog.csd.maximized headerbar.dekisugi-titlebar.titlebar.has-close-btn,
+dialog.csd.maximized headerbar.dekisugi-titlebar.has-close-btn:backdrop,
+dialog.csd.maximized headerbar.dekisugi-titlebar.titlebar.has-close-btn:backdrop,
 dialog.csd.maximized headerbar.dekisugi-titlebar button.win-ctrl-close { border-radius: 0px; }
 .morandi-dialog,
 dialog.morandi-dialog {
