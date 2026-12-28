@@ -195,7 +195,7 @@ class NodesViewMixin:
         self.btn_tab_groups = Gtk.Button()
         self.btn_tab_groups.get_style_context().add_class("pill-tab-btn")
         self.btn_tab_groups.get_style_context().add_class("pill-tab-btn-active")
-        self.btn_tab_groups.set_size_request(128, 34) if self.is_game_mode else self.btn_tab_groups.set_size_request(130, 32)
+        self.btn_tab_groups.set_size_request(128, 34) if self.is_game_mode else self.btn_tab_groups.set_size_request(130, 34)
         box_g = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         box_g.set_halign(Gtk.Align.CENTER)
         box_g.set_valign(Gtk.Align.CENTER)
@@ -220,7 +220,7 @@ class NodesViewMixin:
         # 代理集合 Tab
         self.btn_tab_providers = Gtk.Button()
         self.btn_tab_providers.get_style_context().add_class("pill-tab-btn")
-        self.btn_tab_providers.set_size_request(128, 34) if self.is_game_mode else self.btn_tab_providers.set_size_request(140, 32)
+        self.btn_tab_providers.set_size_request(128, 34) if self.is_game_mode else self.btn_tab_providers.set_size_request(140, 34)
         box_p = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         box_p.set_halign(Gtk.Align.CENTER)
         box_p.set_valign(Gtk.Align.CENTER)
@@ -252,6 +252,8 @@ class NodesViewMixin:
         mode_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
         mode_box.get_style_context().add_class("outbound-mode-box")
         mode_box.set_valign(Gtk.Align.CENTER)
+        if not self.is_game_mode:
+            mode_box.set_size_request(216, 34)
         self.nodes_mode_box = mode_box
 
         modes = [("直连", "Direct", "direct"), ("规则", "Rule", "rule"), ("全局", "Global", "global")]

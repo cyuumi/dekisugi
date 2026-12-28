@@ -39,7 +39,7 @@ from dekisugi_app.core.yaml_merge import (
     try_normalize_controller_input,
     try_normalize_port_input,
 )
-from dekisugi_app.ui.gtk_compat import Gtk, Pango, GLib
+from dekisugi_app.ui.gtk_compat import Gdk, Gtk, Pango, GLib
 from dekisugi_app.ui.dialogs import CenterMsgBox
 from dekisugi_app.ui.code_editor import YamlEditorDialog
 from dekisugi_app.ui.widgets import NodeBubbleToolTip, render_svg_surface
@@ -132,7 +132,9 @@ class AdvancedViewMixin:
         self._adv_right_col = right_col
 
         # Top Card: 2x2 Block Overrides (dark slate-navy chiclet chips)
-        overlay_blocks, content_blocks, _ = self._make_card_container("配置块覆写 / Block Overrides")
+        overlay_blocks, content_blocks, lbl_blocks = self._make_card_container("配置块覆写 / Block Overrides")
+        self._adv_overrides_card_box = overlay_blocks.get_child()
+        self._adv_overrides_card_title = lbl_blocks
         content_blocks.set_margin_start(16)
         content_blocks.set_margin_end(16)
         content_blocks.set_margin_top(16)
@@ -218,9 +220,31 @@ class AdvancedViewMixin:
         entry = Gtk.Entry()
         entry.set_placeholder_text(placeholder)
         entry.set_hexpand(True)
+        self._adv_bind_port_entry_keys(entry)
         row.pack_start(entry, True, True, 0)
         parent_box.pack_start(row, False, False, 0)
         return entry
+
+    def _adv_bind_port_entry_keys(self, entry):
+        def _on_key(_w, event):
+            state = event.state & Gtk.accelerator_get_default_mod_mask()
+            if event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and not state:
+                self._adv_on_save_ports(None)
+                return True
+            if event.keyval == Gdk.KEY_Escape:
+                self._adv_restore_ports_from_committed()
+                return True
+            return False
+
+        entry.connect("key-press-event", _on_key)
+
+    def _adv_restore_ports_from_committed(self):
+        c_mixed, c_redir, c_tproxy, c_ctrl, c_secret = self._adv_committed
+        self._adv_entry_mixed.set_text(c_mixed)
+        self._adv_entry_redir.set_text(c_redir)
+        self._adv_entry_tproxy.set_text(c_tproxy)
+        self._adv_entry_ctrl.set_text(c_ctrl)
+        self._adv_entry_secret.set_text(c_secret)
 
     def _adv_make_inline_secret_row(self):
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -237,6 +261,7 @@ class AdvancedViewMixin:
         self._adv_entry_secret.set_invisible_char("•")
         self._adv_entry_secret.set_hexpand(True)
         self._adv_entry_secret.set_valign(Gtk.Align.CENTER)
+        self._adv_bind_port_entry_keys(self._adv_entry_secret)
         right.pack_start(self._adv_entry_secret, True, True, 0)
 
         self._adv_btn_eye = Gtk.Button()
@@ -359,6 +384,18 @@ class AdvancedViewMixin:
 
         self._adv_syncing_switches = True
         try:
+            ov_box = getattr(self, "_adv_overrides_card_box", None)
+            ov_lbl = getattr(self, "_adv_overrides_card_title", None)
+            if ov_box is not None:
+                if is_native:
+                    ov_box.get_style_context().add_class("card-panel-disabled")
+                else:
+                    ov_box.get_style_context().remove_class("card-panel-disabled")
+            if ov_lbl is not None:
+                if is_native:
+                    ov_lbl.get_style_context().add_class("card-header-badge-disabled")
+                else:
+                    ov_lbl.get_style_context().remove_class("card-header-badge-disabled")
             for part, meta in self._adv_block_widgets.items():
                 enabled = is_override_part_enabled(part, base_dir) if has_override_part(part, base_dir) else False
                 box_ctx = meta["box"].get_style_context()
@@ -375,10 +412,32 @@ class AdvancedViewMixin:
         if hasattr(self, "refresh_custom_nodes_entry_state"):
             self.refresh_custom_nodes_entry_state()
 
-    def _adv_set_busy(self, busy):
+    def _adv_set_busy(self, busy, action=None):
         self._adv_busy = busy
         for w in (self._adv_btn_save_ports, self._adv_btn_reset_ports, self._adv_btn_repair):
             w.set_sensitive(not busy)
+        for entry in (
+            self._adv_entry_mixed,
+            self._adv_entry_redir,
+            self._adv_entry_tproxy,
+            self._adv_entry_ctrl,
+            self._adv_entry_secret,
+        ):
+            entry.set_editable(not busy)
+        if getattr(self._adv_btn_save_ports, "_lbl_zh", None) is not None:
+            if busy and action == "save":
+                self._adv_btn_save_ports._lbl_zh.set_text("保存中")
+                self._adv_btn_save_ports._lbl_en.set_text("Saving")
+            else:
+                self._adv_btn_save_ports._lbl_zh.set_text("保存")
+                self._adv_btn_save_ports._lbl_en.set_text("Save")
+        if getattr(self._adv_btn_reset_ports, "_lbl_zh", None) is not None:
+            if busy and action == "reset":
+                self._adv_btn_reset_ports._lbl_zh.set_text("重置中")
+                self._adv_btn_reset_ports._lbl_en.set_text("Resetting")
+            else:
+                self._adv_btn_reset_ports._lbl_zh.set_text("重置")
+                self._adv_btn_reset_ports._lbl_en.set_text("Reset")
 
     def _adv_on_save_ports(self, _btn):
         if self._adv_busy:
@@ -428,7 +487,7 @@ class AdvancedViewMixin:
             model.secret = ""
 
         new_raw = apply_ports_model_to_override("", model)
-        self._adv_set_busy(True)
+        self._adv_set_busy(True, action="save")
         self._toast("⏳ 正在保存端口配置...", allow_system_notify=False, align="left")
 
         def _worker():
@@ -446,7 +505,7 @@ class AdvancedViewMixin:
             self._toast("当前已为默认 / Default", allow_system_notify=False, align="left")
             return
 
-        self._adv_set_busy(True)
+        self._adv_set_busy(True, action="reset")
         self._toast("⏳ 正在重置端口配置...", allow_system_notify=False, align="left")
 
         def _worker():

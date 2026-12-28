@@ -484,6 +484,7 @@ class DashboardMixin:
         self.row_btn_left = row_btn
         self.btn_save = self._make_two_line_btn("保存地址", "Save URLs", "btn-primary", self._on_save_enhanced, "document-save-symbolic")
         self.btn_restore = self._make_two_line_btn("还原", "Restore", "btn-danger", self._on_restore_config, "edit-undo-symbolic")
+        self.btn_restore.set_size_request(90, 39)
         self.btn_save.set_hexpand(True)
         row_btn.pack_start(self.btn_save, True, True, 0)
         row_btn.pack_start(self.btn_restore, False, False, 0)

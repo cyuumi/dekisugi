@@ -827,7 +827,7 @@ class UpdateService:
             ca.pack_start(opt_box, False, False, 0)
 
         sw = Gtk.ScrolledWindow()
-        sw.set_margin_start(20); sw.set_margin_end(20)
+        sw.set_margin_start(20); sw.set_margin_end(20); sw.set_margin_bottom(8)
         sw.set_vexpand(True)
         tv = Gtk.TextView()
         tv.set_editable(False)
@@ -838,7 +838,6 @@ class UpdateService:
 
         footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         footer.get_style_context().add_class("msgbox-footer")
-        footer.set_margin_start(20); footer.set_margin_end(20); footer.set_margin_top(6); footer.set_margin_bottom(12)
         footer.pack_start(Gtk.Box(), True, True, 0)
 
         choice = {"run": False}

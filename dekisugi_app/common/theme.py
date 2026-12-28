@@ -658,8 +658,8 @@ button.msgbox-btn label.btn-lbl-en {
     box-shadow: 0 1px 3px rgba(0,0,0,0.03);
 }
 .card-frame-box.card-panel-disabled {
-    background-color: #E5E3DD;
-    border-color: #D4D0C6;
+    background-color: #E2DFD6;
+    border-color: #D8D4C8;
     box-shadow: none;
 }
 
@@ -671,13 +671,13 @@ button.msgbox-btn label.btn-lbl-en {
     padding: 0 5px;
 }
 .card-header-badge.card-header-badge-disabled {
-    color: #9DA2A9;
-    background: linear-gradient(to bottom, #ECEAE4 50%, #E5E3DD 50%);
+    color: #888E94;
+    background: linear-gradient(to bottom, #ECEAE4 50%, #E2DFD6 50%);
 }
 .card-panel-disabled .card-title-en,
 .card-panel-disabled .field-label-zh,
 .card-panel-disabled .field-label-en {
-    color: #9DA2A9;
+    color: #888E94;
 }
 .card-panel-disabled entry,
 entry:disabled {
@@ -1440,7 +1440,7 @@ button.proxy-node-card.proxy-node-card-active .delay-pill.delay-testing label {
 /* === 运行指标标签 === */
 .metric-label {
     font-size: 10px;
-    color: #5C636B;
+    color: #7A828A;
 }
 .metric-value {
     font-size: 10px;
@@ -1474,11 +1474,13 @@ dialog.msgbox-dialog, .msgbox-dialog {
 }
 .msgbox-body-desc {
     font-size: 12px;
-    color: #464C53;
+    color: #7A828A;
 }
 .msgbox-footer {
     background-color: transparent;
-    border-top: none;
+    border-top: 1px solid #D8D4C8;
+    border-radius: 0px 0px 8px 8px;
+    padding: 8px 16px;
 }
 button.msgbox-btn {
     border-radius: 8px;
@@ -1702,7 +1704,7 @@ button.eye-btn-open:active {
     background-color: #D1D5DB;
     border-color: #A0A5AF;
     box-shadow: 2px 2px 0px rgba(32, 28, 48, 0.24);
-    opacity: 0.72;
+    opacity: 1.0;
 }
 .override-chip-open-btn {
     background: transparent;
@@ -1719,7 +1721,15 @@ button.eye-btn-open:active {
     color: #FFFFFF;
 }
 .override-block-chip-disabled .override-chip-lbl {
-    color: #7A8088;
+    color: #8A919B;
+}
+.override-block-chip-disabled switch.override-block-switch,
+.override-block-chip-disabled switch.override-block-switch:checked {
+    background-color: #B6BCC4;
+    border-color: rgba(160, 165, 175, 0.45);
+}
+.override-block-chip-disabled switch.override-block-switch slider {
+    background-color: #ECEEF0;
 }
 .override-block-chip switch.override-block-switch {
     background-color: #6C7886;
@@ -1932,8 +1942,8 @@ button.flag-picker-cell:focus {
     padding: 10px;
 }
 .role-seg-box {
-    background-color: #F4F1EA;
-    border: 1px solid #D4CFBF;
+    background-color: #EFECE4;
+    border: 1px solid #D5D0C3;
     border-radius: 6px;
     padding: 2px;
 }
@@ -1965,9 +1975,10 @@ button.role-seg-btn.role-seg-active label {
     color: #923D4D;
 }
 button.custom-card-action-btn {
-    min-height: 22px;
+    min-height: 20px;
     padding: 1px 6px;
-    border-radius: 6px;
+    border-radius: 5px;
+    box-shadow: 1.5px 1.5px 0px #201C30;
 }
 button.custom-card-action-btn label {
     font-size: 11px;
@@ -1988,11 +1999,20 @@ button.custom-card-action-btn label {
 frame.custom-node-card {
     background-color: #FFFFFF;
     border: 1px solid #D8D4C8;
-    border-radius: 9px;
+    border-radius: 8px;
 }
 frame.custom-node-card-disabled {
-    background-color: #F2EFE9;
-    opacity: 0.72;
+    background-color: #F4F2EC;
+    opacity: 1.0;
+}
+frame.custom-node-card-disabled .custom-node-name {
+    color: #8B929A;
+}
+frame.custom-node-card-disabled .custom-node-sub {
+    color: #A6ACB3;
+}
+frame.custom-node-card-disabled .custom-card-divider {
+    background-color: #E5E2D9;
 }
 .custom-node-name {
     font-size: 12px;
@@ -2004,58 +2024,88 @@ frame.custom-node-card-disabled {
     color: #6E747C;
 }
 button.role-pill-btn {
-    border-radius: 10px;
-    padding: 2px 8px;
-    min-height: 20px;
-    border: 1px solid #D8D4C8;
+    border-radius: 5px;
+    padding: 1px 6px;
+    min-height: 18px;
+    border: 1px solid #D5D0C3;
 }
 .role-pill-lbl {
     font-size: 10px;
     font-weight: bold;
 }
 button.role-pill-direct {
-    background-color: #F2F3F5;
-    border-color: #D2D6DC;
+    background-color: #EFECE4;
+    border-color: #D5D0C3;
+}
+button.role-pill-direct:hover {
+    background-color: #E3DFD4;
 }
 button.role-pill-direct .role-pill-lbl {
-    color: #545B64;
+    color: #5C636B;
 }
 button.role-pill-entry {
-    background-color: #EBF2F8;
-    border-color: #BCD0E4;
+    background-color: #E2EEF5;
+    border-color: #ADC9DC;
+}
+button.role-pill-entry:hover {
+    background-color: #D2E5F0;
 }
 button.role-pill-entry .role-pill-lbl {
     color: #2B5B84;
 }
 button.role-pill-exit {
-    background-color: #F9ECEF;
-    border-color: #E2C0C8;
+    background-color: #F4E4E7;
+    border-color: #D8B2BA;
+}
+button.role-pill-exit:hover {
+    background-color: #EBD4D9;
 }
 button.role-pill-exit .role-pill-lbl {
     color: #923D4D;
 }
+button.role-pill-btn:disabled {
+    background-color: #ECEAE3;
+    border-color: #DDD9CE;
+}
+button.role-pill-btn:disabled .role-pill-lbl {
+    color: #A6ACB3;
+}
 button.udp-pill-btn {
-    border-radius: 8px;
-    padding: 1px 7px;
-    min-height: 20px;
+    border-radius: 5px;
+    padding: 1px 6px;
+    min-height: 18px;
     font-size: 10px;
     font-weight: bold;
 }
 button.udp-pill-on {
-    background-color: #E7F3EA;
-    border: 1px solid #B8D7C0;
-    color: #2E6A42;
+    background-color: #E3F1E7;
+    border: 1px solid #B7D8C1;
+    color: #2F6F44;
+}
+button.udp-pill-on:hover {
+    background-color: #D4E9DA;
 }
 button.udp-pill-on label {
-    color: #2E6A42;
+    color: #2F6F44;
 }
 button.udp-pill-off {
-    background-color: #EFECE5;
-    border: 1px solid #D8D4C8;
-    color: #888D94;
+    background-color: #E5E2D9;
+    border: 1px solid #D1CCC0;
+    color: #6B727A;
+}
+button.udp-pill-off:hover {
+    background-color: #DDD9CE;
 }
 button.udp-pill-off label {
-    color: #888D94;
+    color: #6B727A;
+}
+button.udp-pill-btn:disabled {
+    background-color: #ECEAE3;
+    border-color: #DDD9CE;
+    color: #A6ACB3;
+}
+button.udp-pill-btn:disabled label {
+    color: #A6ACB3;
 }
 button.node-card-edit-btn {
     background-color: #F4F1EA;
@@ -3248,11 +3298,13 @@ dialog.msgbox-dialog, .msgbox-dialog, dialog.msgbox-dialog .dialog-vbox {
 }
 .msgbox-body-desc {
     font-size: 12px;
-    color: #52585E;
+    color: #7A828A;
 }
 .msgbox-footer {
     background-color: transparent;
-    border-top: none;
+    border-top: 1px solid #D8D4C8;
+    border-radius: 0px 0px 8px 8px;
+    padding: 8px 16px;
 }
 button.msgbox-btn {
     border-radius: 10px;
@@ -3423,18 +3475,18 @@ popover.flag-picker-popover {
     border-radius: 8px;
 }
 .custom-import-card { background-color: #FFFFFF; border: 1px solid #D8D4C8; border-radius: 10px; padding: 10px; }
-.role-seg-box { background-color: #F4F1EA; border: 1px solid #D4CFBF; border-radius: 6px; padding: 2px; }
+.role-seg-box { background-color: #EFECE4; border: 1px solid #D5D0C3; border-radius: 6px; padding: 2px; }
 button.role-seg-btn { min-height: 20px; padding: 1px 8px; font-size: 10.5px; font-weight: bold; border-radius: 4.5px; }
 button.role-seg-btn.role-seg-active { background-color: #923D4D; color: #FFFFFF; }
-frame.custom-node-card { background-color: #FFFFFF; border: 1px solid #D8D4C8; border-radius: 9px; }
+frame.custom-node-card { background-color: #FFFFFF; border: 1px solid #D8D4C8; border-radius: 8px; }
 .custom-node-name { font-size: 12px; font-weight: bold; color: #22272D; }
 .custom-node-sub { font-size: 10px; color: #6E747C; }
 .custom-stats-lbl { font-size: 12px; font-weight: bold; color: #923D4D; }
-button.role-pill-direct { background-color: #F2F3F5; border-color: #D2D6DC; }
-button.role-pill-entry { background-color: #EBF2F8; border-color: #BCD0E4; }
-button.role-pill-exit { background-color: #F9ECEF; border-color: #E2C0C8; }
-button.udp-pill-on { background-color: #E7F3EA; border: 1px solid #B8D7C0; color: #2E6A42; }
-button.udp-pill-off { background-color: #EFECE5; border: 1px solid #D8D4C8; color: #888D94; }
+button.role-pill-direct { background-color: #EFECE4; border-color: #D5D0C3; }
+button.role-pill-entry { background-color: #E2EEF5; border-color: #ADC9DC; }
+button.role-pill-exit { background-color: #F4E4E7; border-color: #D8B2BA; }
+button.udp-pill-on { background-color: #E3F1E7; border: 1px solid #B7D8C1; color: #2F6F44; }
+button.udp-pill-off { background-color: #E5E2D9; border: 1px solid #D1CCC0; color: #6B727A; }
 .btn-custom-nodes { background-color: #527B5C; border: 1px solid #201C30; border-radius: 7px; padding: 0px 7px; min-height: 26px; }
 .btn-custom-nodes label { color: #FFFFFF; }
 .btn-custom-nodes .custom-btn-zh { font-size: 11px; font-weight: bold; color: #FFFFFF; }

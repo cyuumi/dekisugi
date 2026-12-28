@@ -62,16 +62,27 @@ class RoleCyclePill(Gtk.Button):
         self.add(box)
 
         self.connect("clicked", self._on_clicked)
+        self.connect("button-press-event", self._on_button_press)
         self._apply_role()
 
     def _on_draw_dot(self, widget, cr):
         alloc = widget.get_allocation()
         cx = alloc.width / 2.0
         cy = alloc.height / 2.0
-        color_hex = _ROLE_META[self._role][0]
+        color_hex = _ROLE_META[self._role][0] if self.get_sensitive() else "#B8BDC3"
         cr.arc(cx, cy, 3.6, 0, 6.283185307179586)
         cr.set_source_rgb(*_hex_rgb(color_hex))
         cr.fill()
+        return False
+
+    def _on_button_press(self, _widget, event):
+        if event.button == 3 and self.get_sensitive():
+            nxt = (int(self._role) + 2) % 3
+            self._role = CustomNodeRole(nxt)
+            self._apply_role()
+            if self._on_changed:
+                self._on_changed(self._role)
+            return True
         return False
 
     def _apply_role(self):
@@ -195,7 +206,7 @@ class CustomNodeCard(Gtk.Frame):
         # Row 1: Flag badge + Clean Name (no duplicate emoji) + Enable switch
         top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
         kind = NodeBadgeEngine.detect_kind(entry.name)
-        self._badge = BadgeWidget(kind=kind, size=16)
+        self._badge = BadgeWidget(kind=kind, size=14)
         top.pack_start(self._badge, False, False, 0)
 
         clean_name = NodeBadgeEngine.clean_node_name(entry.name) or entry.name
@@ -263,10 +274,14 @@ class CustomNodeCard(Gtk.Frame):
 
     def _sync_disabled_style(self):
         ctx = self.get_style_context()
-        if self.entry.enabled:
+        enabled = bool(self.entry.enabled)
+        if enabled:
             ctx.remove_class("custom-node-card-disabled")
         else:
             ctx.add_class("custom-node-card-disabled")
+        self._role_pill.set_sensitive(enabled)
+        self._udp_pill.set_sensitive(enabled)
+        self._role_pill._dot.queue_draw()
 
     def _on_switch_changed(self, sw, _param):
         self.entry.enabled = bool(sw.get_active())
@@ -476,8 +491,21 @@ class CustomNodesDialog(Gtk.Dialog):
         footer.pack_start(self._btn_cancel, False, False, 0)
         content.pack_start(footer, False, False, 0)
 
+        self.connect("key-press-event", self._on_dialog_key_press)
+        self.connect("delete-event", self._on_dialog_delete_event)
         self._rebuild_cards()
         content.show_all()
+
+    def _on_dialog_key_press(self, _widget, event):
+        if event.keyval == Gdk.KEY_Escape:
+            if self._busy:
+                return True
+            self.response(Gtk.ResponseType.CANCEL)
+            return True
+        return False
+
+    def _on_dialog_delete_event(self, _widget, _event):
+        return bool(self._busy)
 
     def _on_scroll_resize(self, _widget, alloc):
         cols = 2
@@ -580,10 +608,28 @@ class CustomNodesDialog(Gtk.Dialog):
         self._rebuild_cards()
         self._set_status(f"已移除 {entry.name}（点击「保存并生效」生效）", is_error=False)
 
+    def _set_apply_btn_labels(self, zh, en):
+        child = self._btn_apply.get_child()
+        if isinstance(child, Gtk.Box):
+            for c in child.get_children():
+                if isinstance(c, Gtk.Box):
+                    lbls = [w for w in c.get_children() if isinstance(w, Gtk.Label)]
+                    if len(lbls) >= 2:
+                        lbls[0].set_text(zh)
+                        lbls[1].set_text(en)
+                        return
+
     def _set_busy(self, busy):
         self._busy = busy
         for w in (self._btn_add, self._btn_apply, self._btn_cancel):
             w.set_sensitive(not busy)
+        btn_close = getattr(self, "_titlebar_btn_close", None)
+        if btn_close is not None:
+            btn_close.set_sensitive(not busy)
+        if busy:
+            self._set_apply_btn_labels("保存中", "Saving")
+        else:
+            self._set_apply_btn_labels("保存并生效", "Save & Apply")
 
     def _on_save_apply(self, _btn):
         if self._busy:

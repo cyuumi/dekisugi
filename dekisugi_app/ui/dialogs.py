@@ -328,6 +328,7 @@ def draw_vector_badge(cr, icon_type, size=44):
     """Draw 44x44 Morandi circular pure-vector badge using Cairo geometry matching CenterMsgBox.cs."""
     styles = {
         "warning": ("#FBF2E9", "#ECD8C5", "#B87B3B"),
+        "power": ("#FBF2E9", "#ECD8C5", "#B87B3B"),
         "error": ("#F8EBEB", "#E5D0D0", "#A33D4F"),
         "question": ("#EEF2F6", "#D5DFE8", "#465463"),
         "info": ("#EBF3EE", "#D2E4D8", "#348A5D"),
@@ -383,6 +384,14 @@ def draw_vector_badge(cr, icon_type, size=44):
         cr.stroke()
         cr.arc(cx, 27.35, 1.15, 0, 2.0 * math.pi)
         cr.fill()
+    elif icon_type == "power":
+        cr.set_line_width(2.2)
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.arc(cx, 22.5, 7.2, -52.0 * math.pi / 180.0, 232.0 * math.pi / 180.0)
+        cr.stroke()
+        cr.move_to(cx, 12.5)
+        cr.line_to(cx, 20.0)
+        cr.stroke()
     else:  # info / success checkmark
         cr.set_line_width(2.2)
         cr.set_line_cap(cairo.LINE_CAP_ROUND)
@@ -460,10 +469,6 @@ class CenterMsgBox(Gtk.Dialog):
 
         footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         footer.get_style_context().add_class("msgbox-footer")
-        footer.set_margin_top(8)
-        footer.set_margin_bottom(10)
-        footer.set_margin_start(16)
-        footer.set_margin_end(16)
         spacer = Gtk.Box()
         footer.pack_start(spacer, True, True, 0)
 
@@ -494,7 +499,17 @@ class CenterMsgBox(Gtk.Dialog):
             self._result = "ok"
             self._default_val = "ok"
 
+        def _on_key(_w, event):
+            if event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+                _finish("yes" if buttons == "yesno" else "ok")
+                return True
+            if event.keyval == Gdk.KEY_Escape:
+                _finish(self._default_val)
+                return True
+            return False
+
         ca.pack_start(footer, False, False, 0)
+        self.connect("key-press-event", _on_key)
         self.connect("delete-event", lambda *_: (_finish(self._default_val), True)[1])
         self.show_all()
 
@@ -530,7 +545,7 @@ class ExitConfirmDialog(Gtk.Dialog):
         super().__init__(title="退出确认 / Exit Confirmation", flags=0)
         self.get_style_context().add_class("msgbox-dialog")
         attach_dialog_to_parent(self, parent)
-        self.set_default_size(486, -1)
+        self.set_default_size(460, -1)
         self._action = "cancel"
 
         ca = self.get_content_area()
@@ -544,9 +559,9 @@ class ExitConfirmDialog(Gtk.Dialog):
         body.set_margin_bottom(20)
 
         badge_da = Gtk.DrawingArea()
-        badge_da.set_size_request(44, 44)
+        badge_da.set_size_request(46, 46)
         badge_da.set_valign(Gtk.Align.CENTER)
-        badge_da.connect("draw", lambda _w, cr: draw_vector_badge(cr, "question", 44))
+        badge_da.connect("draw", lambda _w, cr: draw_vector_badge(cr, "power", 46))
         body.pack_start(badge_da, False, False, 0)
 
         tbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -562,29 +577,37 @@ class ExitConfirmDialog(Gtk.Dialog):
         body.pack_start(tbox, True, True, 0)
         ca.pack_start(body, True, True, 0)
 
-        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         footer.get_style_context().add_class("msgbox-footer")
-        footer.set_homogeneous(True)
-        footer.set_margin_top(8)
-        footer.set_margin_bottom(10)
-        footer.set_margin_start(20)
-        footer.set_margin_end(20)
+        footer.set_homogeneous(False)
+
+        inner_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        inner_btns.set_halign(Gtk.Align.CENTER)
 
         def _pick(act):
             self._action = act
             self.response(Gtk.ResponseType.OK)
 
-        btn_stop = _make_bilingual_dialog_btn("停止退出", "Stop & Exit", "msgbox-btn-stop", 138, "media-playback-stop-symbolic")
+        btn_stop = _make_bilingual_dialog_btn("停止退出", "Stop & Exit", "msgbox-btn-stop", 134, "media-playback-stop-symbolic")
         btn_stop.connect("clicked", lambda _: _pick("stop_and_exit"))
-        btn_keep = _make_bilingual_dialog_btn("保持运行", "Keep Running", "msgbox-btn-keep", 142, "media-playback-start-symbolic")
+        btn_keep = _make_bilingual_dialog_btn("保持运行", "Keep Running", "msgbox-btn-keep", 136, "media-playback-start-symbolic")
         btn_keep.connect("clicked", lambda _: _pick("keep_and_exit"))
         btn_cancel = _make_bilingual_dialog_btn("取消", "Cancel", "msgbox-btn-cancel", 122, "window-close-symbolic")
         btn_cancel.connect("clicked", lambda _: _pick("cancel"))
 
-        footer.pack_start(btn_stop, True, True, 0)
-        footer.pack_start(btn_keep, True, True, 0)
-        footer.pack_start(btn_cancel, True, True, 0)
+        inner_btns.pack_start(btn_stop, False, False, 0)
+        inner_btns.pack_start(btn_keep, False, False, 0)
+        inner_btns.pack_start(btn_cancel, False, False, 0)
+        footer.pack_start(inner_btns, True, False, 0)
         ca.pack_start(footer, False, False, 0)
+
+        def _on_key(_w, event):
+            if event.keyval == Gdk.KEY_Escape:
+                _pick("cancel")
+                return True
+            return False
+
+        self.connect("key-press-event", _on_key)
         self.connect("delete-event", lambda *_: (_pick("cancel"), True)[1])
         self.show_all()
 
