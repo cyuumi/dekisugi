@@ -895,7 +895,7 @@ class NodeBubbleToolTip:
         y0 = float(round(self._by + (0 if self._is_above else self._arrow_h))) + 0.5
 
         cr.save()
-        # Subtle 2-pass drop shadow
+        # 阴影
         for dy, alpha in ((3.0, 0.04), (2.0, 0.08)):
             self._trace_bubble_path(cr, x0, y0 + dy)
             cr.set_source_rgba(0.0, 0.0, 0.0, alpha)
@@ -975,7 +975,7 @@ class ProxyNodeCard(Gtk.Button):
 
         self.set_size_request(92, 44)
         self.set_hexpand(True)
-        # 禁用系统默认 Tooltip，由对标 dekisugiwin 的 NodeBubbleToolTip 接管截断悬浮气泡
+        # 禁用系统默认 Tooltip，截断名称由 NodeBubbleToolTip 显示
         self.set_has_tooltip(False)
 
         self.add_events(
@@ -1227,7 +1227,7 @@ class ProxyGroupHeaderCard(Gtk.Box):
         header_box.get_style_context().add_class("proxy-group-header")
         header_box.set_valign(Gtk.Align.CENTER)
         
-        # 1. 可点击的信息区域 (徽标、组名、类型、活跃节点摘要) - 原生按钮支持触控点按与手柄聚焦
+        # 组信息头按钮（支持触控与手柄焦点）
         self.btn_header = Gtk.Button()
         self.btn_header.get_style_context().add_class("group-header-btn")
         self.btn_header.set_can_focus(True)
@@ -1287,7 +1287,7 @@ class ProxyGroupHeaderCard(Gtk.Box):
         mini_sz = 26 if is_gm else 24
         mini_icon_sz = 13 if is_gm else 12
 
-        # 2. 独立测速按钮 (位于 btn_header 外部，互不干扰)
+        # 独立测速按钮
         self.btn_speed = Gtk.Button()
         self.btn_speed.get_style_context().add_class("mini-action-btn")
         self.btn_speed.set_valign(Gtk.Align.CENTER)
@@ -1306,7 +1306,7 @@ class ProxyGroupHeaderCard(Gtk.Box):
         self.btn_speed.connect("clicked", _on_btn_speed_clicked)
         header_box.pack_start(self.btn_speed, False, False, 0)
         
-        # 3. 独立折叠切换按钮
+        # 独立折叠按钮
         self.btn_toggle = Gtk.Button()
         self.btn_toggle.get_style_context().add_class("mini-action-btn")
         self.btn_toggle.set_valign(Gtk.Align.CENTER)
@@ -1622,7 +1622,7 @@ class ProxyProviderCard(Gtk.Box):
         
         self.pack_start(header_box, False, False, 0)
         
-        # Row 2: 更新时间与节点数 (对标 dekisugiwin)
+        # 更新时间与节点数
         self.lbl_sub = Gtk.Label(label=f"Updated: {update_time}   ·   Nodes: {node_count}")
         self.lbl_sub.get_style_context().add_class("metric-label")
         self.lbl_sub.set_xalign(0.0)

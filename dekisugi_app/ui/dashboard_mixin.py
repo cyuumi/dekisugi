@@ -309,7 +309,7 @@ class DashboardMixin:
         bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         bar.set_margin_bottom(2)
 
-        # 1. 模式切换分段按钮 [ 增强模式 / Enhanced | 原生模式 / Native ]
+        # 运行模式切换器
         is_native = self.settings.get("RunMode") == "native"
         
         seg_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
@@ -317,7 +317,6 @@ class DashboardMixin:
         seg_box.get_style_context().add_class("segmented-box")
         seg_box.set_valign(Gtk.Align.CENTER)
 
-        # 增强模式按钮
         self.btn_mode_enh = Gtk.Button()
         self.btn_mode_enh.get_style_context().add_class("segmented-btn")
         self.btn_mode_enh.get_style_context().add_class("segmented-btn-active" if not is_native else "segmented-btn-inactive")
@@ -336,7 +335,6 @@ class DashboardMixin:
         self.btn_mode_enh.connect("clicked", lambda _: self._set_run_mode("enhanced"))
         seg_box.pack_start(self.btn_mode_enh, False, False, 0)
 
-        # 原生模式按钮
         self.btn_mode_nat = Gtk.Button()
         self.btn_mode_nat.get_style_context().add_class("segmented-btn")
         self.btn_mode_nat.get_style_context().add_class("segmented-btn-active" if is_native else "segmented-btn-inactive")
@@ -357,13 +355,13 @@ class DashboardMixin:
 
         bar.pack_start(seg_box, False, False, 0)
 
-        # 垂直分割线 (划分运行模式与扩展功能，1:1 复刻 Win 版 HeaderVerticalDivider)
+        # 顶栏竖分割线
         divider = Gtk.Separator(orientation=Gtk.Orientation.VERTICAL)
         divider.get_style_context().add_class("topbar-divider")
         divider.set_valign(Gtk.Align.CENTER)
         bar.pack_start(divider, False, False, 0)
 
-        # 辅助构建开关与两行标签项 (Switch 左, 标签 右)
+        # 开关 + 双行标签
         def _make_switch_item(sw, zh, en):
             item_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
             item_box.set_valign(Gtk.Align.CENTER)
@@ -390,32 +388,27 @@ class DashboardMixin:
             sw._orig_en = en
             return item_box
 
-        # 2. TUN 模式 开关
         self.tun_switch = Gtk.Switch()
         if self.settings.get("TunMode", False):
             self.tun_switch.set_active(True)
         self.tun_switch.connect("notify::active", self._on_tun_switch_toggled)
         bar.pack_start(_make_switch_item(self.tun_switch, "TUN模式", "TUN Mode"), False, False, 0)
 
-        # 弹性留白：将禁用门户检测和开机自启右对齐
         spacer = Gtk.Box()
         bar.pack_start(spacer, True, True, 0)
 
-        # 3. 禁用门户检测 (Portal Bypass) 开关
         self.portal_switch = Gtk.Switch()
         if self._is_portal_disabled():
             self.portal_switch.set_active(True)
         self.portal_switch.connect("notify::active", self._on_portal_switch_toggled)
         bar.pack_start(_make_switch_item(self.portal_switch, "禁用门户检测", "Portal Bypass"), False, False, 0)
 
-        # 4. 开机自启 (Auto Start) 开关
         self.autostart_switch = Gtk.Switch()
         if self._is_autostart_enabled():
             self.autostart_switch.set_active(True)
         self.autostart_switch.connect("notify::active", self._on_autostart_switch_toggled)
         bar.pack_start(_make_switch_item(self.autostart_switch, "开机自启", "Auto Start"), False, False, 0)
 
-        # 统一三个拨杆的尺寸
         sw_sg = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.BOTH)
         sw_sg.add_widget(self.tun_switch)
         sw_sg.add_widget(self.portal_switch)
@@ -480,11 +473,11 @@ class DashboardMixin:
                 row.set_margin_bottom(10)
             content.pack_start(row, False, False, 0)
 
-        # 弹性间距：将底部操作按钮推至卡片底部，与右侧启停控制按钮绝对对齐
+        # 推齐底部按钮与右侧卡片基线
         spacer_left = Gtk.Box()
         content.pack_start(spacer_left, True, True, 0)
 
-        # 底部按钮栏: 保存地址 (主宽) + 还原 (紧凑)
+        # 底部操作栏：保存 + 还原
         row_btn = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         row_btn.set_margin_top(4)
         self.row_btn_left = row_btn
@@ -598,7 +591,7 @@ class DashboardMixin:
     def _build_right_col(self):
         col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
 
-        # 1. 原生模式设置
+        # 原生模式设置
         overlay_native, content_native, lbl_title_native = self._make_card_container("原生模式设置")
 
         lbl_nat_en = Gtk.Label(label="Original Mode Settings")
@@ -631,7 +624,7 @@ class DashboardMixin:
         content_native.pack_start(self.btn_pull_native, False, False, 0)
         col.pack_start(overlay_native, False, False, 0)
 
-        # 2. 启停控制 (紧贴原生配置设置下方，无多余空隙)
+        # 启停控制
         is_running = self._is_core_running()
         overlay_ctrl, content_ctrl, lbl_title_ctrl = self._make_card_container("启停控制")
 
@@ -641,11 +634,11 @@ class DashboardMixin:
         lbl_ctrl_en.set_margin_bottom(2)
         content_ctrl.pack_start(lbl_ctrl_en, False, False, 0)
 
-        # 弹性间距 1：让状态标签在上方空白处上下居中
+        # 上下居中状态区
         spacer_ctrl_top = Gtk.Box()
         content_ctrl.pack_start(spacer_ctrl_top, True, True, 0)
 
-        # 核心状态与运行指标：左侧状态指示，中间竖分割线，右侧 2x3 指标网格
+        # 核心状态与 2x3 指标
         status_metrics_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         self.status_metrics_box = status_metrics_box
         status_metrics_box.set_valign(Gtk.Align.CENTER)
@@ -683,7 +676,6 @@ class DashboardMixin:
         metrics_grid.set_row_spacing(0)
         metrics_grid.set_valign(Gtk.Align.CENTER)
 
-        # Row 0: Port, WebUI
         box_p = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=3)
         lp = Gtk.Label(label="Port:"); lp.get_style_context().add_class("metric-label")
         self.lbl_port_val = Gtk.Label(label="7890"); self.lbl_port_val.get_style_context().add_class("metric-value")
@@ -696,7 +688,6 @@ class DashboardMixin:
         box_w.pack_start(lw, False, False, 0); box_w.pack_start(self.lbl_webui_val, False, False, 0)
         metrics_grid.attach(box_w, 1, 0, 1, 1)
 
-        # Row 1: Panel PID, Panel Mem
         box_pid = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=3)
         lpid = Gtk.Label(label="Panel PID:"); lpid.get_style_context().add_class("metric-label")
         self.lbl_pid_val = Gtk.Label(label="--"); self.lbl_pid_val.get_style_context().add_class("metric-value")
@@ -709,7 +700,6 @@ class DashboardMixin:
         box_mem.pack_start(lmem, False, False, 0); box_mem.pack_start(self.lbl_mem_val, False, False, 0)
         metrics_grid.attach(box_mem, 1, 1, 1, 1)
 
-        # Row 2: Core PID, Core Mem
         box_cpid = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=3)
         lcpid = Gtk.Label(label="Core PID:"); lcpid.get_style_context().add_class("metric-label")
         self.lbl_core_pid_val = Gtk.Label(label="--"); self.lbl_core_pid_val.get_style_context().add_class("metric-value")
@@ -726,7 +716,7 @@ class DashboardMixin:
         content_ctrl.pack_start(status_metrics_box, False, False, 0)
         self.lbl_desktop_core_status = self.lbl_desktop_status_zh
 
-        # 弹性间距 2：平衡上下留白，并将底部按钮推至底部，与左侧卡片按钮基线绝对对齐
+        # 推齐底部按钮基线
         spacer_ctrl_bottom = Gtk.Box()
         content_ctrl.pack_start(spacer_ctrl_bottom, True, True, 0)
 
@@ -737,7 +727,6 @@ class DashboardMixin:
         self.btn_restart = self._make_two_line_btn("重启", "Restart", "btn-warning", self._on_restart_engine, "view-refresh-symbolic")
         row_ctrl.pack_start(self.btn_restart, True, True, 0)
 
-        # 动态启动/停止按钮
         self.btn_toggle_engine = Gtk.Button()
         self.btn_toggle_engine.set_size_request(-1, 39)
         box_t = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -779,7 +768,7 @@ class DashboardMixin:
         row_ctrl.pack_start(self.btn_toggle_engine, True, True, 0)
         content_ctrl.pack_start(row_ctrl, False, False, 0)
 
-        # 保证左右卡片底部4个按钮高度与基线永远一致
+        # 对齐左右卡片底部按钮高度与基线
         if hasattr(self, 'btn_save') and hasattr(self, 'btn_restore'):
             bottom_btn_sg = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.VERTICAL)
             bottom_btn_sg.add_widget(self.btn_save)
@@ -944,7 +933,7 @@ class DashboardMixin:
                 if hasattr(self, 'row_ctrl') and self.row_ctrl:
                     self.row_ctrl.set_homogeneous(False)
 
-        # 同步 GameMode 服务控制按钮状态 (与桌面端状态机一致，兼顾手柄焦点切换)
+        # 同步游戏模式启停按钮状态与焦点
         if hasattr(self, 'gm_btn_start') and self.gm_btn_start:
             cur_focus = self.get_focus()
             btn_restart = getattr(self, 'gm_btn_restart', None)
@@ -1131,7 +1120,7 @@ class DashboardMixin:
 
 
     def _is_core_running(self):
-        # 0. 极速缓存 PID 检测（微秒级响应，0 子进程，0 内存与 CPU 开销）
+        # 优先检查缓存 PID
         cached_pid = getattr(self, '_cached_mihomo_pid', None)
         if cached_pid:
             try:
@@ -1145,7 +1134,7 @@ class DashboardMixin:
                 pass
             self._cached_mihomo_pid = None
 
-        # 1. 纯 Python /proc 路径作用域扫描（0 子进程，避免停止态轮询 fork 风暴与端口误判）
+        # 回退到路径作用域 /proc 扫描（不 fork 子进程）
         pids = _list_mihomo_pids(self.base_dir)
         if pids:
             self._cached_mihomo_pid = pids[0]
@@ -1225,7 +1214,7 @@ class DashboardMixin:
             webui_port = api_url.split(":")[-1] if api_url else str(get_configured_controller_port(self.base_dir))
             proxy_port_str = str(get_configured_proxy_port(self.base_dir))
 
-            # 1. 桌面模式启停卡片状态与 6 项直接指标展示
+            # 桌面端状态与指标
             if hasattr(self, 'lbl_desktop_status_dot') and self.lbl_desktop_status_dot:
                 if status == "running":
                     self.lbl_desktop_status_dot.set_markup("<span foreground='#527B5C' size='large'>●</span>")
@@ -1268,7 +1257,7 @@ class DashboardMixin:
             # 更新动态按钮状态 (停止 vs 启动)
             self._set_engine_button_state(status)
 
-            # 2. 游戏模式左侧状态卡片与 6 项直接指标展示
+            # 游戏模式状态与指标
             if hasattr(self, 'lbl_gm_status_dot') and self.lbl_gm_status_dot:
                 if status == "running":
                     self.lbl_gm_status_dot.set_markup("<span foreground='#10B981' size='large'>●</span>")
@@ -1304,7 +1293,7 @@ class DashboardMixin:
                 else:
                     self.lbl_gm_top_status.set_markup("<span foreground='#EF4444'>● 已停止 Stopped</span>")
 
-            # 3. 托盘菜单最上方状态条目与条件启停项展示
+            # 托盘状态与菜单项
             if hasattr(self, 'tray_status_running') and self.tray_status_running:
                 self.tray_status_running.set_visible(status == "running")
             if hasattr(self, 'tray_status_processing') and self.tray_status_processing:
@@ -1359,7 +1348,7 @@ class DashboardMixin:
                 if not getattr(self, '_core_monitor_active', True):
                     break
                 now_ts = time.monotonic()
-                if now_ts - last_trim_ts >= 300.0:  # 每 5 分钟轻量级主动回收一次堆内存
+                if now_ts - last_trim_ts >= 300.0:  # 每 5 分钟回收一次堆内存
                     last_trim_ts = now_ts
                     trim_memory()
 
@@ -1395,7 +1384,7 @@ class DashboardMixin:
                             GLib.idle_add(lambda: self._update_core_status_ui("stopped"))
                             continue
 
-                        # 异常闪退自愈：立即清理残留系统代理、刷新 DNS、复位 PID 缓存并检测 SIGILL
+                        # 意外退出后清理残留代理、刷新 DNS 并区分 SIGILL
                         self._cached_mihomo_pid = None
                         clear_system_proxy_completely()
                         _flush_linux_dns_caches()
@@ -1509,7 +1498,7 @@ class DashboardMixin:
         try:
             with CORE_LIFECYCLE_LOCK:
                 cport = get_configured_controller_port(self.base_dir)
-                # 1. 同步系统代理设置 (开启 TUN 则彻底清理传统代理；关闭 TUN 则恢复系统代理)
+                # 开启 TUN 时关闭系统代理，反之恢复
                 self._sync_system_proxy(enable_proxy=not is_enable)
 
                 active_yaml = get_active_yaml_path(self.base_dir)
@@ -1532,7 +1521,7 @@ class DashboardMixin:
                             is_active = True
                             _flush_linux_dns_caches()
                 else:
-                    # 2. 对齐 Windows PUT /configs?force=true 整块配置原子热切 (防 v1.19 残缺 PATCH 重置参数)
+                    # 优先整块 PUT /configs?force=true，避免局部 PATCH 重置参数
                     ok, err = self._sync_clash_hot_reload(active_yaml, timeout=15)
                     if ok:
                         tun_ok, live_tun = verify_live_tun_state(is_enable, base_dir=self.base_dir, attempts=6, interval_sec=0.25)
@@ -2410,15 +2399,15 @@ class DashboardMixin:
     def _normalize_yaml_block_body(self, text, block_name):
         import textwrap
         lines = text.strip("\r\n").split("\n")
-        # 1. 如果用户把顶级 key (如 dns: 或 hosts:) 一起粘贴进来了，自动剥离
+        # 剥离粘贴时带的顶级 key
         if lines and lines[0].strip() == f"{block_name}:":
             lines = lines[1:]
 
-        # 2. 先使用 textwrap.dedent 处理基本的公共前导缩进
+        # 去除公共前导缩进
         raw_dedented = textwrap.dedent("\n".join(lines)).split("\n")
 
-        # 3. 智能检测：用户复制整个区块并主动删除了 dns: 行时，下面内容很可能保留了原本的 2 空格前导缩进
-        # 检查所有非注释、非空行，计算最小前导缩进量
+        # 若删除顶级 key 后仍保留了整体前导缩进，按非注释最小缩进对齐
+        
         non_comment_indents = []
         for line in raw_dedented:
             s = line.strip()

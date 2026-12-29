@@ -44,7 +44,7 @@ class TestLifecycleFaultInjection(unittest.TestCase):
             p.stop()
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    # ---- 1. Core refuses to exit -> truthful False, no proxy clear, no DNS flush, logged ----
+    # Core refuses to exit: return False and keep proxy/DNS untouched
     def test_01_graceful_stop_refuses_exit_preserves_proxy_and_logs(self):
         clear_mock = mock.MagicMock()
         flush_mock = mock.MagicMock()
@@ -71,7 +71,7 @@ class TestLifecycleFaultInjection(unittest.TestCase):
         with mock.patch.object(lifecycle, "graceful_stop_core", return_value=False):
             self.assertFalse(lifecycle.stop_daemon_global(base_dir=self.tmp))
 
-    # ---- 2. Core exits cleanly -> returns True, clears proxy & flushes DNS ----
+    # Core exits cleanly: return True, clear proxy, and flush DNS
     def test_02_graceful_stop_clean_exit_clears_proxy_and_flushes_dns(self):
         clear_mock = mock.MagicMock()
         flush_mock = mock.MagicMock()
@@ -92,7 +92,7 @@ class TestLifecycleFaultInjection(unittest.TestCase):
         with mock.patch.object(lifecycle, "graceful_stop_core", return_value=True):
             self.assertTrue(lifecycle.stop_daemon_global(base_dir=self.tmp))
 
-    # ---- 3. Concurrent apply_system_proxy_port & clear_system_proxy_completely serialized ----
+    # Serialize concurrent apply/clear system proxy calls
     def test_03_system_proxy_lock_serializes_concurrent_calls(self):
         state = {"in_flight": 0, "max_in_flight": 0}
         state_guard = threading.Lock()
@@ -125,7 +125,7 @@ class TestLifecycleFaultInjection(unittest.TestCase):
             self.assertTrue(all(results))
             self.assertEqual(state["max_in_flight"], 1)
 
-    # ---- 4. CORE_LIFECYCLE_LOCK serializes across threads & allows same-thread re-entry ----
+    # CORE_LIFECYCLE_LOCK re-entrancy and cross-thread exclusion
     def test_04_core_lifecycle_lock_reentrant_and_mutually_exclusive(self):
         # Same-thread re-entry must not deadlock
         with system_linux.CORE_LIFECYCLE_LOCK:
@@ -151,7 +151,7 @@ class TestLifecycleFaultInjection(unittest.TestCase):
             t.join(timeout=5)
         self.assertEqual(state["max_in_flight"], 1)
 
-    # ---- 5. verify_live_tun_state catches false positives & succeeds on retry ----
+    # verify_live_tun_state mismatch and retry
     def test_05_verify_live_tun_state_mismatch_and_retry(self):
         with (
             mock.patch.object(lifecycle, "get_configured_controller_port", return_value=9090),
@@ -169,7 +169,7 @@ class TestLifecycleFaultInjection(unittest.TestCase):
             self.assertTrue(ok)
             self.assertTrue(last_live)
 
-    # ---- 6. diagnose_tun_environment classifies all 3 failure codes ----
+    # diagnose_tun_environment classification
     def test_06_diagnose_tun_environment(self):
         fake_bin = os.path.join(self.tmp, "bin", "mihomo")
         os.makedirs(os.path.dirname(fake_bin), exist_ok=True)
@@ -203,7 +203,7 @@ class TestLifecycleFaultInjection(unittest.TestCase):
             code, _ = system_linux.diagnose_tun_environment(self.tmp)
             self.assertEqual(code, "tun_activate_failed")
 
-    # ---- 7. heal_after_system_resume: dropped TUN, healthy TUN, stopped core, concurrent busy ----
+    # heal_after_system_resume paths
     def test_07_heal_after_system_resume_paths(self):
         flush_mock = mock.MagicMock()
         ctrl_mock = mock.MagicMock(return_value=True)
@@ -280,7 +280,7 @@ class TestLifecycleFaultInjection(unittest.TestCase):
             release.set()
             t.join(timeout=3)
 
-    # ---- 8. cleanup_proxy_if_core_stopped & headless --cleanup-proxy isolation ----
+    # cleanup_proxy_if_core_stopped and headless CLI isolation
     def test_08_cleanup_proxy_and_headless_flag_isolation(self):
         clear_mock = mock.MagicMock(return_value=True)
         flush_mock = mock.MagicMock()

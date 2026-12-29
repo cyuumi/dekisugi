@@ -247,7 +247,7 @@ class CustomNodeCard(Gtk.Frame):
         pills.pack_end(self._udp_pill, False, False, 0)
         root.pack_start(pills, False, False, 0)
 
-        # Row 4: Bottom Slate-Navy Edit + Wine-Red Delete (homogeneous side-by-side)
+        # 底部操作：编辑 / 删除
         actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         actions.set_homogeneous(True)
 
@@ -327,7 +327,7 @@ class CustomNodesDialog(Gtk.Dialog):
         content.set_border_width(0)
         content.set_spacing(0)
 
-        # Full-bleed Header with bottom 1px divider
+        # 顶部标题区
         hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         hdr.get_style_context().add_class("custom-dlg-header")
         link_surf = render_svg_surface(SVG_LINK, "#22272D", 18)
@@ -357,7 +357,7 @@ class CustomNodesDialog(Gtk.Dialog):
         body.set_margin_top(6)
         body.set_margin_bottom(6)
 
-        # Quick Import Card using Morandi overlay title on top border
+        # 快速导入卡片
         imp_overlay = Gtk.Overlay()
         imp_overlay.set_margin_top(2)
         imp_card_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -468,7 +468,7 @@ class CustomNodesDialog(Gtk.Dialog):
         body.pack_start(self._scrolled, True, True, 0)
         content.pack_start(body, True, True, 0)
 
-        # Full-bleed bottom footer with top 1px divider
+        # 底部操作栏
         footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         footer.get_style_context().add_class("custom-dlg-footer")
         self._lbl_status = Gtk.Label(label="")

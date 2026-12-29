@@ -169,7 +169,7 @@ headerbar label.title {
     font-weight: 500;
 }
 
-/* === 全局 (莫兰迪复古暖奶灰 Oatmeal Cream，防御 SteamOS Breeze-Dark 覆盖) === */
+/* 全局底色（避免 Breeze-Dark 覆盖） */
 window, dialog, .dialog-vbox, .game-mode-wrapper {
     background-color: #ECEAE4;
     background-image: none;
@@ -187,13 +187,13 @@ image, button image, button:hover image, button:active image, button:focus image
     -gtk-icon-shadow: none;
     -gtk-icon-effect: none;
 }
-/* 防止暗黑主题污染弹窗和 Popover */
+/* 弹窗与气泡背景 */
 popover, popover > *, messagedialog, messagedialog > * {
     background-color: #FAF8F5;
     color: #22272D;
 }
 
-/* === 全局 Tooltip 悬浮气泡 (防暗黑主题污染，对标 dekisugiwin 浅灰陶土规范) === */
+/* Tooltip */
 tooltip,
 tooltip.background,
 tooltip.csd,
@@ -225,7 +225,7 @@ tooltip label {
     padding: 2px 4px;
 }
 
-/* 强制开关保持复古风格 (圆角胶囊开关: 开启复古浆果红 #923D4D, 关闭柔和燕麦米灰 #D2CEC2) */
+/* 胶囊开关 */
 switch, switch:focus, switch slider, switch:focus slider {
     outline: none;
     outline-width: 0px;
@@ -273,7 +273,7 @@ button label {
     margin-bottom: 0px;
 }
 
-/* === Logitech K380 Style Chiclet Button: Primary (莫兰迪板岩深灰蓝 Muted Slate Navy - 实体像素硬阴影) === */
+/* 主按钮 */
 button.btn-primary {
     background-image: none;
     background-color: #465463;
@@ -314,7 +314,7 @@ button.btn-primary:active label, button.btn-primary:active image {
     color: #FFFFFF;
 }
 
-/* === CrispyButton Danger (莫兰迪复古浆果酒红 Vintage Berry Burgundy - 实体像素硬阴影) === */
+/* 危险按钮 */
 button.btn-danger {
     background-image: none;
     background-color: #923D4D;
@@ -355,7 +355,7 @@ button.btn-danger:active label, button.btn-danger:active image {
     color: #FFFFFF;
 }
 
-/* === CrispyButton Outline (空心暖底边框 - 实体像素硬阴影) === */
+/* 线框按钮 */
 button.btn-outline {
     background-image: none;
     background-color: #FAF8F5;
@@ -397,7 +397,7 @@ button.btn-outline:active label, button.btn-outline:active image {
     color: #2C3640;
 }
 
-/* === CrispyButton Outline Dark === */
+/* 深色线框按钮 */
 button.btn-outline-dark {
     background-image: none;
     background-color: #FAF8F5;
@@ -436,7 +436,7 @@ button.btn-outline-dark:active label, button.btn-outline-dark:active image {
     color: #161A1D;
 }
 
-/* === CrispyButton Warning (莫兰迪暖焦糖琥珀 Warm Caramel Amber - 实体像素硬阴影) === */
+/* 警告按钮 */
 button.btn-warning {
     background-image: none;
     background-color: #B87B3B;
@@ -476,7 +476,7 @@ button.btn-warning:active label, button.btn-warning:active image {
     color: #FFFFFF;
 }
 
-/* === CrispyButton Success (莫兰迪鼠尾草复古绿 Sage Olive Green - 实体像素硬阴影) === */
+/* 成功按钮 */
 button.btn-success {
     background-image: none;
     background-color: #527B5C;
@@ -516,7 +516,7 @@ button.btn-success:active label, button.btn-success:active image {
     color: #FFFFFF;
 }
 
-/* === CrispyButton Outline Primary (检查更新: 板岩深灰蓝细边框暖白底 - 实体像素硬阴影) === */
+/* 次级线框按钮（检查更新） */
 button.btn-outline-primary {
     background-image: none;
     background-color: #FAF8F5;
@@ -556,7 +556,7 @@ button.btn-outline-primary:active label, button.btn-outline-primary:active image
     color: #2C3640;
 }
 
-/* === Mode Segmented Switcher (Morandi Retro 纯色浆果红胶囊选择器，与节点页出站模式滑块同色同高) === */
+/* 模式切换器 */
 .segmented-box {
     background-color: #FAF8F5;
     border: 1px solid #D8D4C8;
@@ -607,7 +607,7 @@ button.btn-outline-primary:active label, button.btn-outline-primary:active image
     background-color: rgba(232, 228, 219, 0.85);
 }
 
-/* === Top Bar Switch Labels & Divider === */
+/* 顶栏开关标签与分割线 */
 .topbar-switch-lbl-zh {
     font-size: 11px;
     font-weight: 600;
@@ -624,7 +624,7 @@ separator.topbar-divider {
     margin: 0px 4px;
 }
 
-/* === Button 2-Line Labels === */
+/* 按钮双行标签 */
 .btn-lbl-zh,
 button.btn-primary label.btn-lbl-zh,
 button.btn-danger label.btn-lbl-zh,
@@ -653,7 +653,7 @@ button.msgbox-btn label.btn-lbl-en {
     opacity: 0.90;
 }
 
-/* === Card Titles === */
+/* 卡片标题 */
 .card-title-zh {
     font-weight: 600;
     font-size: 12px;
@@ -666,7 +666,7 @@ button.msgbox-btn label.btn-lbl-en {
     margin-left: 8px;
 }
 
-/* === Solid Milk Warm White Card Box (#FAF8F5) === */
+/* 卡片容器 */
 .card-frame-box {
     border: 1px solid #D8D4C8;
     border-radius: 12px;
@@ -729,7 +729,7 @@ button.btn-danger:disabled image {
     padding: 0px 4px;
 }
 
-/* === GroupBox 外框 (RoundedPanel) === */
+/* 分组外框 */
 .group-frame {
     background-color: transparent;
     padding: 0px;
@@ -755,7 +755,7 @@ button.btn-danger:disabled image {
     padding: 0 5px;
 }
 
-/* === 子 GroupBox === */
+/* 子分组外框 */
 .sub-group-frame {
     background-color: transparent;
     padding: 6px;
@@ -774,7 +774,7 @@ button.btn-danger:disabled image {
     padding: 0 4px;
 }
 
-/* === Pill Box === */
+/* 胶囊容器 */
 box.pill-box button {
     min-height: 24px;
     padding: 2px 12px;
@@ -806,7 +806,7 @@ box.pill-box button:checked label {
     text-shadow: none;
 }
 
-/* === Purple Switch (TUN / Portal / Autostart) === */
+/* 状态开关（TUN / Portal / 自启） */
 switch.purple-switch:checked {
     background-color: #923D4D;
     border-color: #7D3241;
@@ -824,7 +824,7 @@ switch.purple-switch-dual:checked {
     border-color: #7D3241;
 }
 
-/* === 禁用 / 锁定状态 === */
+/* 禁用与锁定状态 */
 switch:disabled,
 switch:disabled:checked,
 switch.purple-switch:disabled,
@@ -908,7 +908,7 @@ button.msgbox-btn:disabled image {
     color: #9CA3AF;
 }
 
-/* === 编辑器 === */
+/* 编辑器 */
 .editor-window {
     background-color: #ECEAE4;
 }
@@ -917,7 +917,7 @@ button.msgbox-btn:disabled image {
     color: #22272D;
 }
 
-/* === 输入框 === */
+/* 输入框 */
 entry {
     border: 1px solid #D4CFBF;
     border-radius: 4px;
@@ -934,7 +934,7 @@ entry:focus {
     box-shadow: 0 0 0 2px rgba(146, 61, 77, 0.15);
 }
 
-/* === 标签 === */
+/* 标签 */
 .field-label {
     font-size: 12px;
     color: #22272D;
@@ -964,13 +964,13 @@ entry:focus {
     color: #888E94;
 }
 
-/* 强制编辑器文本框为亮色主题 */
+/* 编辑器文本框亮色底 */
 textview, textview text {
     background-color: #FFFFFF;
     color: #22272D;
 }
 
-/* === 自定义胶囊开关 (ToggleButton) === */
+/* 自定义 Toggle 按钮 */
 .pill-toggle {
     min-width: 40px;
     min-height: 22px;
@@ -1013,7 +1013,7 @@ textview, textview text {
     box-shadow: 0 0 0 2px rgba(146,61,77,0.3);
 }
 
-/* === Toast 提示 === */
+/* Toast 提示 */
 .toast-box {
     background-color: rgba(45, 51, 57, 0.95);
     border: 1px solid #505F70;
@@ -1027,7 +1027,7 @@ textview, textview text {
     font-size: 12px;
 }
 
-/* === 节点名称悬浮气泡 (对标 dekisugiwin NodeBubbleToolTip) === */
+/* 节点名称悬浮提示 */
 popover.node-bubble-popover {
     background-color: #FAF8F5;
     color: #22272D;
@@ -1045,7 +1045,7 @@ popover.node-bubble-popover > * {
     color: #22272D;
 }
 
-/* === 导航轨 (Navigation Rail) === */
+/* 左侧导航栏 */
 .nav-rail-box {
     background-color: #EEECE6;
     border-right: 1px solid #D8D4C8;
@@ -1095,7 +1095,7 @@ popover.node-bubble-popover > * {
     color: #F5EBEB;
 }
 
-/* === 节点视图顶部操作条 === */
+/* 节点页顶栏 */
 .nodes-top-bar {
     padding: 8px 14px 8px 14px;
 }
@@ -1153,7 +1153,7 @@ button.pill-tab-btn.pill-tab-btn-active .pill-tab-badge, .pill-tab-btn-active .p
     color: #FFFFFF;
 }
 
-/* === 出站模式开关 === */
+/* 出站模式切换 */
 .outbound-mode-box {
     background-color: #FAF8F5;
     border: 1px solid #D8D4C8;
@@ -1195,7 +1195,7 @@ button.pill-tab-btn.pill-tab-btn-active .pill-tab-badge, .pill-tab-btn-active .p
     color: #F5EBEB;
 }
 
-/* === 代理组卡片 === */
+/* 代理组卡片 */
 .proxy-group-card {
     background-color: #FAF8F5;
     border: 1px solid #D8D4C8;
@@ -1281,7 +1281,7 @@ button.group-header-btn:focus, .group-header-btn:focus {
     box-shadow: inset 0 1px 2px rgba(0,0,0,0.1);
 }
 
-/* === 代理节点卡片 === */
+/* 代理节点卡片 */
 button.proxy-node-card {
     background-color: #FAF8F5;
     background-image: none;
@@ -1409,7 +1409,7 @@ button.proxy-node-card.proxy-node-card-active .delay-pill.delay-testing label {
     color: #557489;
 }
 
-/* === 代理集合 Provider 卡片 === */
+/* Provider 卡片 */
 .proxy-provider-card {
     background-color: #FAF8F5;
     border: 1px solid #D8D4C8;
@@ -1454,7 +1454,7 @@ button.proxy-node-card.proxy-node-card-active .delay-pill.delay-testing label {
     min-width: 1px;
 }
 
-/* === 运行指标标签 === */
+/* 运行指标 */
 .metric-label {
     font-size: 10px;
     color: #7A828A;
@@ -1571,7 +1571,7 @@ progressbar.update-progress-bar progress {
     font-size: 10px;
 }
 
-/* === Phase 2 (L-24/L-25/L-27): Custom Nodes / Advanced View / Morandi Editor === */
+/* 自定义节点、高级设置与 YAML 编辑器 */
 .btn-custom-nodes {
     background-image: none;
     background-color: #527B5C;
@@ -2155,7 +2155,7 @@ button.node-card-del-btn:hover {
 
 
 CSS_GAME_MODE = """
-/* === 全局暗色基底 === */
+/* 游戏模式暗色基底 */
 *:focus { outline-width: 0px; outline-style: none; outline-color: transparent; outline: none; }
 window, dialog, .dialog-vbox {
     background-color: #171A1E;
@@ -2175,7 +2175,7 @@ image, button image, button:hover image, button:active image, button:focus image
     -gtk-icon-effect: none;
 }
 
-/* === 侧栏 === */
+/* 侧栏 */
 .gm-sidebar {
     background-color: #13161A;
     padding: 16px 0;
@@ -2211,13 +2211,13 @@ image, button image, button:hover image, button:active image, button:focus image
     color: #FFFFFF;
     font-weight: bold;
 }
-/* 焦点光晕 (手柄导航时) */
+/* 手柄导航焦点框 */
 .gm-sidebar-btn:focus {
     box-shadow: inset 0 0 0 2px rgba(139, 54, 71, 0.6);
     outline: none;
 }
 
-/* === 顶栏 === */
+/* 顶栏 */
 .gm-topbar {
     background-color: #13161A;
     padding: 12px 24px;
@@ -2232,13 +2232,13 @@ image, button image, button:hover image, button:active image, button:focus image
     font-size: 13px;
 }
 
-/* === 内容区 === */
+/* 内容区 */
 .gm-content {
     background-color: #171A1E;
     padding: 20px 32px;
 }
 
-/* === 卡片容器 (莫兰迪暗色精致微边框 + 投影) === */
+/* 暗色卡片容器 */
 .gm-card {
     background-color: #1F242B;
     border: 1px solid #2B333E;
@@ -2256,7 +2256,7 @@ image, button image, button:hover image, button:active image, button:focus image
     font-size: 12px;
 }
 
-/* === 常规按钮 (检查更新 / 启动服务 / 重启服务 - 石墨暗灰质感) === */
+/* 暗色常规按钮 */
 button.gm-btn {
     background-image: linear-gradient(to bottom, #363F4B 0%, #2B333E 100%);
     background-color: #2B333E;
@@ -2293,7 +2293,7 @@ button.gm-btn-update {
     border-radius: 12px;
 }
 
-/* === 主要按钮 (打开面板 / WebUI - 莫兰迪板岩蓝) === */
+/* 暗色主按钮 */
 button.gm-btn-primary {
     background-image: linear-gradient(to bottom, #4A5D70 0%, #3B4B5B 100%);
     background-color: #3B4B5B;
@@ -2327,7 +2327,7 @@ button.gm-btn-primary:focus {
     outline: none;
 }
 
-/* === 危险/停止按钮 (停止服务 - 莫兰迪复古酒红) === */
+/* 暗色停止按钮 */
 button.gm-btn-danger {
     background-image: linear-gradient(to bottom, #8B3647 0%, #762D3C 100%);
     background-color: #762D3C;
@@ -2361,7 +2361,7 @@ button.gm-btn-danger:focus {
     outline: none;
 }
 
-/* === 启动按钮 (暗色莫兰迪鼠尾草绿) === */
+/* 暗色启动按钮 */
 button.gm-btn-success {
     background-image: linear-gradient(to bottom, #547F5E 0%, #446A4D 100%);
     background-color: #446A4D;
@@ -2395,7 +2395,7 @@ button.gm-btn-success:focus {
     outline: none;
 }
 
-/* === 重启按钮 (暗色莫兰迪琥珀橙) === */
+/* 暗色重启按钮 */
 button.gm-btn-warning {
     background-image: linear-gradient(to bottom, #BC7F3F 0%, #A26A30 100%);
     background-color: #A26A30;
@@ -2429,7 +2429,7 @@ button.gm-btn-warning:focus {
     outline: none;
 }
 
-/* === 退出面板大按钮 (中性深板岩蓝) === */
+/* 暗色退出按钮 */
 button.gm-btn-exit {
     background-image: linear-gradient(to bottom, #4A5D70 0%, #3B4B5B 100%);
     background-color: #3B4B5B;
@@ -2462,7 +2462,7 @@ button.gm-btn-exit:focus {
     outline: none;
 }
 
-/* === GameMode 胶囊选择器 === */
+/* 游戏模式模式切换器 */
 .gm-segmented-box {
     background-color: #16191E;
     border: 1px solid #2B333E;
@@ -2511,7 +2511,7 @@ button.gm-btn-exit:focus {
     background-color: rgba(255, 255, 255, 0.06);
 }
 
-/* === GameMode 双行左对齐按钮标签 === */
+/* 游戏模式双行按钮标签 */
 button.gm-btn .gm-btn-lbl-zh,
 button.gm-btn-primary .gm-btn-lbl-zh,
 button.gm-btn-danger .gm-btn-lbl-zh {
@@ -2537,7 +2537,7 @@ button.gm-btn-exit .gm-btn-lbl-en {
     font-weight: normal;
 }
 
-/* === GameMode 状态卡片指示器 === */
+/* 游戏模式状态指示 */
 .gm-status-dot {
     font-size: 15px;
 }
@@ -2549,7 +2549,7 @@ button.gm-btn-exit .gm-btn-lbl-en {
     font-size: 10px;
 }
 
-/* === 开关 (Switch) - GUI 莫兰迪圆角滑块风格 === */
+/* 暗色开关 */
 switch, switch:focus, switch slider, switch:focus slider {
     outline: none;
     outline-width: 0px;
@@ -2637,7 +2637,7 @@ button.gm-btn-danger:disabled label {
     color: #555E6B;
 }
 
-/* === 输入框 === */
+/* 输入框 */
 entry {
     background-color: #262D36;
     background-image: none;
@@ -2656,13 +2656,13 @@ entry placeholder {
     color: #76808C;
 }
 
-/* === 分割线 === */
+/* 分割线 */
 separator {
     background-color: #2B333E;
     min-height: 1px;
 }
 
-/* === 底部提示栏 === */
+/* 底部提示栏 */
 .gm-bottombar {
     background-color: #13161A;
     padding: 8px 24px;
@@ -2677,7 +2677,7 @@ separator {
     font-size: 12px;
 }
 
-/* === Toast (莫兰迪暗色板岩蓝风格) === */
+/* 暗色 Toast */
 .toast-box {
     background-color: rgba(59, 75, 91, 0.95);
     border: 1px solid #4A5D70;
@@ -2691,7 +2691,7 @@ separator {
     font-size: 13px;
 }
 
-/* === 节点名称悬浮气泡 (对标 dekisugiwin NodeBubbleToolTip) === */
+/* 节点名称悬浮提示 */
 popover.node-bubble-popover {
     background-color: #FAF8F5;
     color: #2D3339;
@@ -2709,7 +2709,7 @@ popover.node-bubble-popover > * {
     color: #2D3339;
 }
 
-/* === 状态指示器 === */
+/* 状态指示 */
 .gm-status-dot-running {
     color: #3CB371;
 }
@@ -2717,7 +2717,7 @@ popover.node-bubble-popover > * {
     color: #DC3545;
 }
 
-/* === 行项目 (设置项行) === */
+/* 设置行 */
 .gm-row {
     padding: 8px 0;
 }
@@ -2730,13 +2730,13 @@ popover.node-bubble-popover > * {
     font-size: 12px;
 }
 
-/* 防止 popover/dialog 主题污染 */
+/* 暗色弹窗与气泡 */
 popover, popover > *, messagedialog, messagedialog > * {
     background-color: #23282E;
     color: #C6D0DB;
 }
 
-/* === 全局 Tooltip 悬浮气泡 (游戏模式暗色基底，清晰高对比度) === */
+/* 暗色 Tooltip */
 tooltip,
 tooltip.background,
 tooltip.csd,
@@ -2781,7 +2781,7 @@ button label {
     margin-bottom: 0;
 }
 
-/* === 游戏模式顶栏 (Game Mode Topbar) === */
+/* 游戏模式顶栏 */
 .gm-topbar {
     background-color: #13161A;
     border-bottom: 1px solid #23282E;
@@ -2863,7 +2863,7 @@ button.gm-btn-top-exit {
     border-radius: 6px;
 }
 
-/* === 游戏模式暗色导航轨 (Dark Navigation Rail - Card Style) === */
+/* 游戏模式导航栏 */
 .nav-rail-box {
     background-color: #1F242B;
     border: 1px solid #2B333E;
@@ -2917,7 +2917,7 @@ button.gm-btn-top-exit {
     color: #FCE7EC;
 }
 
-/* === 状态指标样式 (Game Mode Status Metrics) === */
+/* 游戏模式指标 */
 .gm-metric-label {
     font-size: 12px;
     color: #8B949E;
@@ -2929,7 +2929,7 @@ button.gm-btn-top-exit {
     color: #E6EDF3;
 }
 
-/* === 游戏模式暗色节点管理视图 (Dark Nodes View) === */
+/* 游戏模式节点页 */
 .nodes-top-bar {
     padding: 8px 16px;
     border-bottom: 1px solid #23282E;
@@ -3372,7 +3372,7 @@ button.msgbox-btn-cancel:hover {
     font-weight: bold;
     color: #22272D;
 }
-/* === Shared Modal & Phase 2 Dialog Styles in GameMode === */
+/* 游戏模式共用弹窗样式 */
 dialog.csd,
 dialog.csd.morandi-dialog,
 dialog.csd.msgbox-dialog {

@@ -1292,7 +1292,7 @@ def _inject_nodes_and_relay_into_proxy_groups_block(raw_block, node_names, direc
                 existing.add(nm.lower())
                 inserted_into_main += 1
 
-    # 2. Strictly insert, incrementally sync, or strip Chain-Relay based on need_chain_relay
+    # 2. Insert, sync, or strip Chain-Relay according to need_chain_relay
     if not need_chain_relay and has_chain_relay and chain_relay_start >= 0 and chain_relay_end > chain_relay_start:
         remove_start = chain_relay_start + (inserted_into_main if (main_group_start >= 0 and chain_relay_start > main_group_start) else 0)
         remove_count = chain_relay_end - chain_relay_start

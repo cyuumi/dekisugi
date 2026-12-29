@@ -1,4 +1,4 @@
-"""Morandi Light+ YAML/URI Code Editor, Flag Picker Popover, and YamlEditorDialog."""
+"""YAML/URI code editor, flag picker popover, and YamlEditorDialog."""
 
 from dekisugi_app.ui.gtk_compat import Gtk, Gdk, GLib, Pango, PangoCairo, HAS_GTKSOURCE, GtkSource
 from dekisugi_app.ui.dialogs import (
@@ -360,7 +360,7 @@ class MorandiCodeEditor(Gtk.Box):
         keyval = event.keyval
 
         if state & Gdk.ModifierType.CONTROL_MASK:
-            # Guard against accidental Ctrl+S overwrite (matches dekisugiwin L108 spec)
+            # 防止误触 Ctrl+S 直接覆盖保存
             if keyval in (Gdk.KEY_s, Gdk.KEY_S):
                 return True
             if keyval in (Gdk.KEY_z, Gdk.KEY_Z):
@@ -512,7 +512,7 @@ class FlagPickerPopover(Gtk.Popover):
 
 
 class YamlEditorDialog(Gtk.Dialog):
-    """Morandi Light+ YAML editor dialog supporting block / rules / single_node modes."""
+    """YAML editor dialog supporting block, rules, and single_node modes."""
 
     def __init__(
         self,
@@ -560,7 +560,7 @@ class YamlEditorDialog(Gtk.Dialog):
         content.set_border_width(0)
         content.set_spacing(0)
 
-        # Full-bleed Header (border-bottom: 1px solid #D8D4C8)
+        # 顶部标题区
         header_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         header_box.get_style_context().add_class("custom-dlg-header")
         if not hint_text:
@@ -637,7 +637,7 @@ class YamlEditorDialog(Gtk.Dialog):
         body.pack_start(self.editor, True, True, 0)
         content.pack_start(body, True, True, 0)
 
-        # Full-bleed Bottom Footer: ALL buttons on LEFT (104x38), Ln X, Col Y on RIGHT (NO Cancel button)
+        # 底部操作栏：按钮靠左，光标位置靠右
         action_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         action_row.get_style_context().add_class("custom-dlg-footer")
 

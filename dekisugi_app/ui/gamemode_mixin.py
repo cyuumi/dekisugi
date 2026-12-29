@@ -37,7 +37,7 @@ class GameModeMixin:
         """综合 DRM 物理显卡接口 (真实 EDID/连接/启用状态)、XRandR 与 GDK 监视器，权威识别当前生效的物理屏幕分辨率"""
         import re, subprocess, glob
 
-        # 1. 优先从 Linux DRM 硬件层探查（最真实、最不受 Xwayland 缓存干扰）
+        # 优先读 DRM 硬件分辨率
         ext_enabled = None
         ext_connected = None
         builtin_enabled = None
@@ -99,7 +99,7 @@ class GameModeMixin:
         except Exception:
             pass
 
-        # 2. 备选：从 XRandR 获取
+        # 回退到 XRandR
         try:
             w, h = self._get_xrandr_current_size()
             if w > 0 and h > 0:
@@ -107,7 +107,7 @@ class GameModeMixin:
         except Exception:
             pass
 
-        # 3. 备选：从 GDK 监视器获取
+        # 回退到 GDK monitor
         try:
             display = Gdk.Display.get_default()
             if display:
@@ -265,7 +265,7 @@ class GameModeMixin:
                 if self._get_xrandr_current_size() == (target_w, target_h):
                     return True
 
-            # 1. 尝试直接通过 -s / --size 设置 (Xwayland 标准 emulation)
+            # 尝试 xrandr -s
             r = subprocess.run(["xrandr", "-s", target_mode], env=clean_env, capture_output=True, text=True, timeout=0.5)
             if r.returncode == 0:
                 self._log_hotplug(f"xrandr -s {target_mode} succeeded")
@@ -273,7 +273,7 @@ class GameModeMixin:
             else:
                 self._log_hotplug(f"xrandr -s {target_mode} returned {r.returncode}: {r.stderr.strip() or 'failed'}")
 
-            # 2. 定位当前 connected 的 output 并在已有 mode 中显式切换
+            # 查找 connected 输出并切换已有 mode
             out = subprocess.check_output(["xrandr", "--current"], env=clean_env, text=True, stderr=subprocess.DEVNULL, timeout=0.5)
             output_name = None
             current_modes = []
@@ -303,12 +303,12 @@ class GameModeMixin:
                 else:
                     self._log_hotplug(f"xrandr --output {output_name} --mode {target_mode} failed: {r.stderr.strip()}")
 
-            # Gamescope / Xwayland 不支持传统 modeline 注入，跳过 --newmode 以免 xrandr SIGSEGV
+            # Gamescope/Xwayland 不支持 --newmode，跳过避免 xrandr 崩溃
             is_xwayland = is_real_gamescope or "xwayland" in output_name.lower() or "gamescope" in output_name.lower()
             if is_xwayland:
                 return self._get_xrandr_current_size() == (target_w, target_h)
 
-            # 3. 物理 X11 输出动态 modeline 切换
+            # 物理 X11 输出走动态 modeline
             modeline_defs = {
                 (1920, 1200): ["1920x1200", "193.25", "1920", "2056", "2256", "2592", "1200", "1203", "1209", "1245", "-hsync", "+vsync"],
                 (2560, 1080): ["2560x1080", "230.00", "2560", "2720", "2992", "3424", "1080", "1083", "1093", "1120", "-hsync", "+vsync"],
@@ -394,7 +394,7 @@ class GameModeMixin:
             sw, sh, src = self._detect_active_resolution()
             is_real_gamescope = self._is_real_gamescope_session()
 
-            # 若内核 DRM 尚在切换中间态 (enabled 未就绪)，短暂退避 100ms 待 Gamescope 输出切换完再调整，防止尺寸被钳位
+            # DRM 尚未稳定时等 100ms 再调整，避免尺寸被钳位
             if is_real_gamescope and ":enabled:" not in src and kms_wait_count < 4:
                 self._pending_readapt_res = (sw, sh)
                 self._screen_readapt_timer = GLib.timeout_add(100, lambda: self._apply_screen_readapt(kms_wait_count + 1))
@@ -413,11 +413,11 @@ class GameModeMixin:
 
             self._log_hotplug(f"Applying in-place screen readapt to {sw}x{sh} (source: {src})")
 
-            # 1. 优先通过 Gamescope Mode Control + XRandR 更新底层 Xwayland 渲染尺寸
+            # 更新 Xwayland 渲染尺寸
             if getattr(self, 'is_game_mode', False):
                 self._set_xrandr_resolution(sw, sh)
 
-            # 2. 保持全屏连续性，不在此处 unfullscreen() 以避免产生 1~3 帧的非全屏拉伸闪屏
+            # 不在这里 unfullscreen()，减少切屏闪烁
             self._last_applied_res = (sw, sh)
             self._gm_last_w = 0
             self._gm_last_h = 0
@@ -431,7 +431,7 @@ class GameModeMixin:
             self.queue_resize()
             self.queue_draw()
 
-            # 3. 延迟 450ms 校验实际窗口尺寸；若首次未生效再 fallback 触发 unfullscreen/fullscreen 或受保护地 os.execv
+            # 450ms 后核验窗口尺寸，未生效再重建全屏或重拉
             if is_real_gamescope:
                 def _verify_adaptation(attempt=1):
                     self._verify_adapt_timer = None
@@ -539,11 +539,10 @@ class GameModeMixin:
         
         topbar.pack_start(left_box, False, False, 0)
         
-        # Center spacer
         spacer_l = Gtk.Box()
         topbar.pack_start(spacer_l, True, True, 0)
         
-        # 2. Center: Dual-tab switch [LB] [ ⚙ 控制面板 Dashboard ]  [ ⚡ 节点管理 Nodes ] [RB]
+        # 中间双标签切换（LB/RB）
         tab_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         tab_box.get_style_context().add_class("gm-topbar-tabs")
         tab_box.set_valign(Gtk.Align.CENTER)
@@ -591,7 +590,6 @@ class GameModeMixin:
         
         topbar.pack_start(tab_box, False, False, 0)
         
-        # Right spacer
         spacer_r = Gtk.Box()
         topbar.pack_start(spacer_r, True, True, 0)
         
@@ -633,7 +631,7 @@ class GameModeMixin:
         left_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         right_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         
-        # 动态根据屏幕与窗口尺寸自适应缩放 (全屏饱满铺满，无大黑边)
+        # 按屏幕尺寸计算缩放系数
         self._gm_last_w = 0
         self._gm_last_h = 0
         self._gm_scale = 1.0
@@ -698,9 +696,9 @@ class GameModeMixin:
                     if btn and hasattr(btn, 'update_scale'):
                         btn.update_scale(scale)
                 
-                # 动态自适应缩放 CSS 与手柄/按键发光焦点环
+                # 缩放 CSS 与焦点样式
                 dynamic_css = f"""
-                /* === 手柄与键盘 2D 空间焦点高亮发光环 (金琥珀色 / Steam Deck 经典) === */
+                /* 手柄与键盘焦点高亮 */
                 .nav-rail-btn:focus,
                 button.gm-btn:focus,
                 button.gm-btn-primary:focus,
@@ -860,7 +858,7 @@ class GameModeMixin:
                     font-size: {int(10 * scale)}px;
                 }}
 
-                /* === Nodes View 自适应缩放 === */
+                /* 节点页缩放 */
                 .nodes-top-bar {{
                     padding: {int(8 * scale)}px {int(12 * scale)}px;
                 }}
@@ -933,8 +931,8 @@ class GameModeMixin:
         root.pack_start(left_col, True, True, 0)
         root.pack_start(right_col, True, True, 0)
         
-        # ================= 左侧：核心服务状态 + 手机配置 =================        
-        # 1. 核心服务状态展示 (Game Mode 扩大展示，带指标细节)
+        # 左侧：服务状态与扫码配置
+        # 核心状态与指标
         gm_status_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         gm_status_card.get_style_context().add_class("gm-card")
 
@@ -972,13 +970,12 @@ class GameModeMixin:
         spacer_status = Gtk.Box()
         status_metrics_box.pack_start(spacer_status, True, True, 0)
 
-        # 右侧：指标 3x2 网格 (Proxy Port, WebUI Port, Panel PID, Panel RSS, Core PID, Core RSS)
+        # 3x2 指标网格
         metrics_grid = Gtk.Grid()
         metrics_grid.set_column_spacing(10)
         metrics_grid.set_row_spacing(2)
         metrics_grid.set_valign(Gtk.Align.CENTER)
 
-        # Row 0: Port, WebUI
         box_p = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
         lp = Gtk.Label(label="Port:"); lp.get_style_context().add_class("gm-metric-label")
         self.lbl_gm_port_val = Gtk.Label(label="7890"); self.lbl_gm_port_val.get_style_context().add_class("gm-metric-value")
@@ -991,7 +988,6 @@ class GameModeMixin:
         box_w.pack_start(lw, False, False, 0); box_w.pack_start(self.lbl_gm_webui_val, False, False, 0)
         metrics_grid.attach(box_w, 1, 0, 1, 1)
 
-        # Row 1: Panel PID, Panel Mem
         box_pid = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
         lpid = Gtk.Label(label="Panel PID:"); lpid.get_style_context().add_class("gm-metric-label")
         self.lbl_gm_pid_val = Gtk.Label(label="--"); self.lbl_gm_pid_val.get_style_context().add_class("gm-metric-value")
@@ -1004,7 +1000,6 @@ class GameModeMixin:
         box_mem.pack_start(lmem, False, False, 0); box_mem.pack_start(self.lbl_gm_mem_val, False, False, 0)
         metrics_grid.attach(box_mem, 1, 1, 1, 1)
 
-        # Row 2: Core PID, Core Mem
         box_cpid = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
         lcpid = Gtk.Label(label="Core PID:"); lcpid.get_style_context().add_class("gm-metric-label")
         self.lbl_gm_core_pid_val = Gtk.Label(label="--"); self.lbl_gm_core_pid_val.get_style_context().add_class("gm-metric-value")
@@ -1088,12 +1083,12 @@ class GameModeMixin:
                 pass
         self._scale_qr = _scale_qr
         
-        # 初始立即离线生成，0毫秒呈现，永不白屏
+        # 离线生成初始二维码
         _scale_qr(1.0)
         
         left_col.pack_start(qr_box, True, True, 0)
         
-        # 触控与点击辅助：轻触整行卡片即可切换对应开关
+        # 点击整行切换开关
         def _bind_card_toggle(card_box, switch_widget):
             card_box.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
             def _on_card_press(w, event):
@@ -1111,8 +1106,8 @@ class GameModeMixin:
                 return True
             card_box.connect("button-press-event", _on_card_press)
 
-        # ================= 右侧：控制与启停 =================        
-        # 1. 模式切换分段胶囊按钮 [ 增强模式 / Enhanced | 原生模式 / Original ]
+        # 右侧：模式与服务控制
+        # 运行模式切换
         is_native = self.settings.get("RunMode") == "native"
         
         mode_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
@@ -1125,7 +1120,6 @@ class GameModeMixin:
         seg_box.set_hexpand(True)
         seg_box.set_valign(Gtk.Align.CENTER)
 
-        # 增强模式按钮
         self.gm_btn_mode_enh = Gtk.Button()
         self.gm_btn_mode_enh.get_style_context().add_class("segmented-btn")
         self.gm_btn_mode_enh.get_style_context().add_class("gm-segmented-btn")
@@ -1142,7 +1136,6 @@ class GameModeMixin:
         self.gm_btn_mode_enh.connect("clicked", lambda _: self._set_run_mode("enhanced"))
         seg_box.pack_start(self.gm_btn_mode_enh, True, True, 0)
 
-        # 原生模式按钮
         self.gm_btn_mode_nat = Gtk.Button()
         self.gm_btn_mode_nat.get_style_context().add_class("segmented-btn")
         self.gm_btn_mode_nat.get_style_context().add_class("gm-segmented-btn")
@@ -1164,7 +1157,7 @@ class GameModeMixin:
         mode_card.set_halign(Gtk.Align.FILL)
         right_col.pack_start(mode_card, False, False, 0)
         
-        # 2. TUN 模式控制区 (置灰并提示)
+        # TUN 模式
         tun_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
         tun_box.get_style_context().add_class("gm-card")
         tun_box.set_hexpand(True)
@@ -1200,7 +1193,7 @@ class GameModeMixin:
         _bind_card_toggle(tun_box, self.gm_tun_switch)
         right_col.pack_start(tun_box, False, False, 0)
         
-        # 3. 网络门户检测 (Switch)
+        # 门户检测
         portal_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
         portal_box.get_style_context().add_class("gm-card")
         portal_box.set_hexpand(True)
@@ -1233,7 +1226,7 @@ class GameModeMixin:
         _bind_card_toggle(portal_box, self.gm_portal_switch)
         right_col.pack_start(portal_box, False, False, 0)
         
-        # 4. 开机自启 (独立卡片区块，放到禁用门户检测下面)
+        # 开机自启
         auto_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
         auto_box.get_style_context().add_class("gm-card")
         auto_box.set_hexpand(True)
@@ -1258,7 +1251,7 @@ class GameModeMixin:
         _bind_card_toggle(auto_box, self.gm_autostart_switch)
         right_col.pack_start(auto_box, False, False, 0)
         
-        # 5. 服务控制 (独立卡片块 - 同步桌面按运行状态动态切换显示)
+        # 服务启停
         ctrl_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         ctrl_box.get_style_context().add_class("gm-card")
         ctrl_box.set_hexpand(True)
@@ -1303,7 +1296,7 @@ class GameModeMixin:
         self.gm_switches_group.add_widget(self.gm_portal_switch)
         self.gm_switches_group.add_widget(self.gm_autostart_switch)
         
-        # 6. 退出面板按钮 (中性深板岩蓝，不带危险确认语义)
+        # 退出面板
         btn_exit = self._gm_make_two_line_btn("退出面板", "Close Panel", "gm-btn-primary gm-btn-exit", lambda x: self._on_quit_app(), "application-exit-symbolic", icon_size=28)
         btn_exit.set_hexpand(True)
         btn_exit.set_halign(Gtk.Align.FILL)
@@ -1626,7 +1619,7 @@ class GameModeMixin:
 
                 elif direction == 'up':
                     if g_idx == 0:
-                        # 顶端首个策略组/集合点上，进入顶部栏！
+                        # 顶部组按上进入顶栏
                         if is_prov_tab:
                             return getattr(self, 'btn_tab_providers', None) or (top_bar_items[0] if top_bar_items else cur)
                         if in_left:
@@ -1643,7 +1636,7 @@ class GameModeMixin:
                     return prev_g.btn_header
 
                 elif direction == 'down':
-                    # 如果当前策略组/集合已展开，下键进入其第 0 排节点！
+                    # 展开态按下进入首排节点
                     if g_card.is_expanded and getattr(g_card, '_node_cards_list', None):
                         # 优先聚焦该组已选中的活跃节点
                         for c in g_card._node_cards_list:
@@ -1783,7 +1776,7 @@ class GameModeMixin:
         last_t = getattr(self, '_last_nav_time', 0.0)
         last_d = getattr(self, '_last_nav_dir', None)
 
-        # 连续长按同方向检测 (重力加速度平滑递增)
+        # 长按同方向加速
         is_held = (direction == last_d and (now - last_t) < 0.28)
         if is_held:
             hold_count = getattr(self, '_nav_hold_count', 0) + 1
@@ -1795,7 +1788,7 @@ class GameModeMixin:
         self._nav_hold_start = hold_start
         held_duration = now - hold_start
 
-        # 动态防抖节流间隔：从初期的 140ms 随长按次数与时长平滑降至最低 25ms (毫秒级急速连点)
+        # 节流间隔从 140ms 递减到 25ms
         min_interval = max(0.025, 0.14 - min(0.115, hold_count * 0.012))
         if direction == last_d and (now - last_t) < min_interval:
             return cur
@@ -1809,7 +1802,7 @@ class GameModeMixin:
             target = self._navigate_panel_view(cur, direction)
         elif current_view == 'nodes':
             target = self._navigate_nodes_view(cur, direction)
-            # 重力加速度推移：在节点页按住下键超过 0.30 秒时，根据时长产生指数级加速度推移当前视口
+            # 节点页长按超过 0.3s 后加速滚动视口
             if direction == 'down' and held_duration > 0.30:
                 is_prov = (getattr(self, '_current_nodes_tab', 'groups') == 'providers')
                 scrolled = self.scrolled_prov if is_prov else getattr(self, 'scrolled_groups', None)
@@ -1960,7 +1953,7 @@ class GameModeMixin:
             self.trigger_back()
             return True
 
-        # 4. 标签页切换 (1/2, Tab, PageUp/Down, [ / ])
+        # 标签页切换
         if keyval in (Gdk.KEY_1, Gdk.KEY_bracketleft, Gdk.KEY_Page_Up):
             self._on_nav_panel(None)
             return True

@@ -1,4 +1,4 @@
-"""Dekisugi module: core/update_service.py (SHA-256 Fail-Closed, atomic rollback, _panel light update, multi-route download)."""
+"""In-app updater with SHA-256 verification, atomic rollback, and panel-only updates."""
 
 from dataclasses import dataclass
 from enum import IntEnum
@@ -312,7 +312,7 @@ class UpdateService:
         except Exception as ex:
             return False, f"读取源文件失败 / Failed to read source file: {ex}"
 
-        # Identical bytes already on disk -> skip touch cleanly (no .old created)
+        # Skip unchanged files without creating .old backups
         if os.path.isfile(target_path):
             try:
                 if os.path.getsize(target_path) == src_len and _compute_file_sha256(target_path) == src_hash:
@@ -377,7 +377,7 @@ class UpdateService:
                     pass
                 return False, f"备份旧文件失败 / Failed to backup existing file ({target_name}): {last_old_ex}"
 
-        # Step 3: promote .new -> target, rolling back .old on ANY failure
+        # Step 3: promote .new -> target; roll back .old on failure
         promoted = False
         last_promote_ex = None
         for attempt in range(5):

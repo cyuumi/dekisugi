@@ -1,7 +1,7 @@
 """Security, self-update reliability, FD isolation & headless hygiene suite.
 
-Mirrors the Windows Test-SecurityHardening.ps1 specification (P0-1..P0-6, P1-1,
-P1-2, P1-4, P2-3) plus Linux headless zero-GTK isolation and offline
+Covers path safety, subprocess isolation, proxy restore, updater rollback,
+headless zero-GTK isolation, and offline
 `package_release.py --panel-only` verification.
 
 Fault-injection tests redirect APP_ERROR_LOG and LOG_DIR to a temporary
@@ -79,7 +79,7 @@ class TestSecurityHardening(unittest.TestCase):
         )
         return res.returncode, (res.stdout + "\n" + res.stderr).strip()
 
-    # ---- P0-1: Safe provider destination path & symlink escape ----
+    # Safe provider destination path & symlink guard
     def test_p0_1_safe_provider_dest_paths(self):
         cfg_dir = os.path.join(self.tmp, "p0_1", "config")
         os.makedirs(os.path.join(cfg_dir, "proxies"), exist_ok=True)
@@ -130,7 +130,7 @@ class TestSecurityHardening(unittest.TestCase):
         for (pname, sub), expected in allowed.items():
             self.assertEqual(resolve_safe_provider_dest_path(cfg_file, pname, sub), expected)
 
-    # ---- P0-2: Shell-free --restart-wait handling ----
+    # Shell-free --restart-wait handling
     def test_p0_2_restart_wait(self):
         self.assertFalse(system_linux.handle_restart_wait_arg([]))
         t0 = time.monotonic()
@@ -147,7 +147,7 @@ class TestSecurityHardening(unittest.TestCase):
         self.assertGreaterEqual(elapsed, 0.25)
         self.assertLess(elapsed, 3.5)
 
-    # ---- P0-3 & P1-1: Absolute tool resolution + timeout kill + dual-pipe anti-deadlock ----
+    # Tool resolution, timeout handling, and dual-pipe capture
     def test_p0_3_and_p1_1_subprocess_capture(self):
         for tool in ("bash", "ip", "systemctl"):
             resolved = system_linux.resolve_system_tool(tool)
@@ -176,7 +176,7 @@ class TestSecurityHardening(unittest.TestCase):
         self.assertGreater(len(out_d), 25000)
         self.assertGreater(len(err_d), 25000)
 
-    # ---- P0-4: FD isolation (close_fds + pass_fds) ----
+    # Subprocess FD isolation
     def test_p0_4_start_process_with_log_fd_isolation(self):
         log_file = os.path.join(self.tmp, "p0_4.log")
         r_fd, w_fd = os.pipe()
@@ -203,7 +203,7 @@ class TestSecurityHardening(unittest.TestCase):
         self.assertIn("HANDLE_LIST_OK", txt)
         self.assertIn("LEAKED_W=False", txt)
 
-    # ---- P0-5: Transactional external system proxy restore ----
+    # Transactional external proxy restore
     def test_p0_5_transactional_proxy_restore(self):
         self.assertTrue(system_linux.is_loopback_proxy_host("127.0.0.1:7890"))
         self.assertTrue(system_linux.is_loopback_proxy_host("localhost"))
@@ -243,7 +243,7 @@ class TestSecurityHardening(unittest.TestCase):
         self.assertEqual(seen["bak"], bak)
         self.assertIsNone(system_linux.try_read_saved_system_proxy(tx_root))
 
-    # ---- P1-2: Existing Chain-Relay entry sync, DIRECT fallback & same-indent list ----
+    # Chain-Relay sync, DIRECT fallback, and indentation
     def test_p1_2_chain_relay_existing_group_direct_fallback_and_same_indent(self):
         base_existing = (
             "mixed-port: 7890\nproxies: []\nproxy-groups:\n"
@@ -307,7 +307,7 @@ class TestSecurityHardening(unittest.TestCase):
             rc, out = self._run_mihomo_test(fname, txt)
             self.assertEqual(rc, 0, f"{fname} failed: {out}")
 
-    # ---- P1-4: Confirmed terminate & path-scoped PID listing ----
+    # Process termination and scoped PID lookup
     def test_p1_4_terminate_and_scoped_pids(self):
         sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(10)"])
         self.assertTrue(system_linux.terminate_process_with_confirm(sleeper, grace_sec=1.5, kill_sec=1.0))
@@ -317,7 +317,7 @@ class TestSecurityHardening(unittest.TestCase):
         os.makedirs(os.path.join(fake_base, "bin"), exist_ok=True)
         self.assertEqual(system_linux._list_mihomo_pids(fake_base), [])
 
-    # ---- P0-6: Asset selection, ELF rollback, auto-heal, routes, SHA Fail-Closed, cancel, write exclusion ----
+    # Updater asset selection, rollback, routes, SHA-256, cancel, and exclusions
     def test_p0_6_updater_rollback_routes_and_write_exclusion(self):
         assets = [
             {"name": "dekisugi-linux-amd64-v1.0.3_panel.tar.gz", "browser_download_url": "https://example.invalid/panel.tar.gz"},
@@ -433,7 +433,7 @@ class TestSecurityHardening(unittest.TestCase):
         self.assertFalse(UpdateService.should_trigger_slow_speed_switch(12.0, 20000.0, 900000, 1000000, True))
         self.assertFalse(UpdateService.should_trigger_slow_speed_switch(12.0, 20000.0, 160000, 1000000, False))
 
-        # Loopback HTTP server for SHA-256 Fail-Closed & cancel test
+        # Loopback HTTP server for SHA-256 verification and cancel test
         payload = b"dekisugi-panel-archive-bytes" * 100
         good_sha = _sha256_bytes(payload)
 
@@ -519,7 +519,7 @@ class TestSecurityHardening(unittest.TestCase):
             with open(os.path.join(mig_dst, rel), "r", encoding="utf-8") as f:
                 self.assertEqual(f.read(), expected)
 
-    # ---- P2-3: Thread-safe preload cache stress ----
+    # Preload cache concurrency
     def test_p2_3_preload_cache_concurrent_stress(self):
         cache = ProxyPreloadCache()
         errors = []
@@ -550,7 +550,7 @@ class TestSecurityHardening(unittest.TestCase):
             t.join(timeout=10.0)
         self.assertEqual(errors, [])
 
-    # ---- Headless zero-GTK isolation ----
+    # Headless zero-GTK isolation
     def test_headless_lifecycle_zero_gtk_isolation(self):
         code = (
             "import sys; sys.path.insert(0, %r); "
@@ -561,7 +561,7 @@ class TestSecurityHardening(unittest.TestCase):
         res = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=10)
         self.assertEqual(res.returncode, 0, res.stderr or res.stdout)
 
-    # ---- Offline _panel.tar.gz packaging ----
+    # Offline _panel.tar.gz packaging
     def test_offline_panel_only_packaging(self):
         out_dir = os.path.join(self.tmp, "dist")
         pkg_script = os.path.join(REPO_ROOT, ".github", "scripts", "package_release.py")

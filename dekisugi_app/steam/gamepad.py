@@ -50,7 +50,7 @@ class GamepadController:
             return False
         import time
         self.window.navigate_focus(self._held_direction)
-        # 加速度：延迟从 200ms 快速递减至 25ms (平滑加速)
+        # 重复触发间隔从 200ms 递减至 25ms
         held_time = time.time() - self._hold_start_time
         self._hold_step_delay = max(0.025, 0.20 * (0.85 ** (held_time * 5)))
         self._schedule_next_hold_step()
@@ -73,13 +73,13 @@ class GamepadController:
                     if evbuf:
                         t, value, type_, number = struct.unpack('IhBB', evbuf)
                         
-                        if type_ & 0x01: # button
-                            if value == 1: # press
+                        if type_ & 0x01:
+                            if value == 1:
                                 GLib.idle_add(self._handle_button, number, 1)
-                            elif value == 0: # release
+                            elif value == 0:
                                 GLib.idle_add(self._handle_button, number, 0)
                                 
-                        elif type_ & 0x02: # axis
+                        elif type_ & 0x02:
                             threshold = 16000
                             # Only trigger once per cross of threshold
                             is_active = abs(value) > threshold

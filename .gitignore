@@ -1,4 +1,4 @@
-# ---- Build & Release Artifacts ----
+# Build & release artifacts
 /build/
 /dist/
 *.tar.gz
@@ -6,7 +6,7 @@
 *.zip
 *.sha256
 
-# ---- Upstream Runtime Binaries, Geo Data & WebUI (fetched during CI/release packaging) ----
+# Upstream binaries, geo data & WebUI (fetched in CI/release packaging)
 /bin/
 /config/Web/
 /config/geoip.metadb
@@ -14,12 +14,12 @@
 /config/geosite.dat
 /config/dekisugi_icon_256.png
 
-# ---- Python Cache ----
+# Python cache
 __pycache__/
 *.py[cod]
 *$py.class
 
-# ---- Local-only Scratch / Backups / Private Tools ----
+# Local scratch, backups & private tools
 /.tools/
 /_archive/
 /_local/
@@ -30,7 +30,7 @@ __pycache__/
 *.bak_*
 *.log
 
-# ---- Runtime State & Personal Data: never commit ----
+# Runtime state & personal data (never commit)
 /config/config.yaml
 /config/original.yaml
 /config/original*.yaml
@@ -49,7 +49,7 @@ __pycache__/
 /temp_update/
 /debug/
 
-# ---- Secrets & IDEs ----
+# Secrets & editors
 .env
 *.token
 .idea/

@@ -15,7 +15,7 @@ def make_flag_emoji(code):
     return chr(_REGIONAL_A + ord(c[0]) - 65) + chr(_REGIONAL_A + ord(c[1]) - 65)
 
 
-# Exact 30-item catalog matching GdiRenderHelpers.EmojiBadgeCatalog (29 countries + globe)
+# 30 built-in badges (29 regions + globe)
 FLAG_CATALOG = [
     ("unitedstates", "US", make_flag_emoji("US"), "美国", "United States"),
     ("japan", "JP", make_flag_emoji("JP"), "日本", "Japan"),

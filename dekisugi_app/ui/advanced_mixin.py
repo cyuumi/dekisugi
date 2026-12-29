@@ -87,7 +87,7 @@ class AdvancedViewMixin:
         root.set_margin_top(6)
         root.set_margin_bottom(10)
 
-        # ===== Left Column: Ports & Controller =====
+        # 左栏：端口与控制接口
         left_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         left_col.set_hexpand(True)
         self._adv_left_col = left_col
@@ -126,12 +126,12 @@ class AdvancedViewMixin:
 
         left_col.pack_start(overlay_ports, True, True, 0)
 
-        # ===== Right Column: Top 2x2 Block Overrides + Bottom Network Repair =====
+        # 右栏：配置块覆写与网络修复
         right_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         right_col.set_hexpand(True)
         self._adv_right_col = right_col
 
-        # Top Card: 2x2 Block Overrides (dark slate-navy chiclet chips)
+        # 配置块覆写（2x2）
         overlay_blocks, content_blocks, lbl_blocks = self._make_card_container("配置块覆写 / Block Overrides")
         self._adv_overrides_card_box = overlay_blocks.get_child()
         self._adv_overrides_card_title = lbl_blocks

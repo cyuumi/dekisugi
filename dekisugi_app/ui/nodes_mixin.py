@@ -146,7 +146,7 @@ class NodesViewMixin:
                 self._ensure_widget_visible(g_card.btn_header)
                 return False
 
-        # 4. 保底聚焦代理组标签按钮
+        # 回退聚焦代理组标签
         if hasattr(self, 'btn_tab_groups'):
             self.btn_tab_groups.grab_focus()
         return False
@@ -275,7 +275,7 @@ class NodesViewMixin:
         top_bar.pack_start(mode_box, False, False, 0)
         nodes_box.pack_start(top_bar, False, False, 0)
 
-        # 1b. 核心未启动统一空状态 (对标 dekisugiwin NodesView Empty State)
+        # 核心未启动时的空状态
         self.nodes_empty_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.nodes_empty_box.get_style_context().add_class("nodes-empty-box")
         self.nodes_empty_box.set_valign(Gtk.Align.CENTER)
@@ -689,7 +689,7 @@ class NodesViewMixin:
         self._cached_proxies = proxies
         self._ensure_preload_cache().set_proxies(proxies)
 
-        # 合并已缓存的 provider 真实节点进 _cached_proxies
+        # 合并缓存的 provider 节点
         if hasattr(self, '_cached_providers') and isinstance(self._cached_providers, dict):
             for pname, pdata in self._cached_providers.items():
                 if isinstance(pdata, dict):
@@ -712,7 +712,7 @@ class NodesViewMixin:
         if not self._expanded_groups and group_keys:
             self._expanded_groups.add(group_keys[0])
 
-        # 原地增量刷新：必须同时确认组顺序、缓存成员序列、以及已展开卡片序列完全一致（防止改名/等数量替换漏重绘）
+        # 仅在组顺序、成员列表和已展开卡片完全一致时原地刷新
         structure_match = are_string_lists_equal(list(self._group_cards.keys()), group_keys)
         if structure_match:
             for gname in group_keys:
@@ -934,7 +934,7 @@ class NodesViewMixin:
             close_stale_check=lambda gn=gname, sq=my_seq: self._is_latest_group_select_seq(gn, sq),
         )
 
-        # 联动体验：如果选中的节点是一个包含真实节点的代理组，自动展开该组卡片以便用户查看/选择
+        # 选中了子策略组时自动展开
         if now_node in self._group_cards:
             target_gc = self._group_cards[now_node]
             if not target_gc.is_expanded:

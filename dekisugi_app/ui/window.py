@@ -98,12 +98,12 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
         if self.is_game_mode:
             self.set_title("Dekisugi GameMode")
 
-            # 强制同步 XRandR 分辨率到物理屏幕真实分辨率 (确保 Gamescope/Xwayland 视口不被旧模式锁死)
+            # 同步 XRandR 分辨率到物理屏，避免 Xwayland 保留旧模式
             self._set_xrandr_resolution(phys_w, phys_h)
 
             display = Gdk.Display.get_default()
             if display:
-                # 监听显示器热插拔（拔掉外接屏幕、接入外接屏幕自适应）
+                # 监听显示器热插拔
                 display.connect("monitor-added", lambda d, m: self._schedule_screen_readapt())
                 display.connect("monitor-removed", lambda d, m: self._schedule_screen_readapt())
 
@@ -112,7 +112,7 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
                 screen.connect("size-changed", lambda s: self._schedule_screen_readapt())
                 screen.connect("monitors-changed", lambda s: self._schedule_screen_readapt())
 
-            # 记录初始物理显示器硬件指纹并启动 150ms 轻量 DRM 心跳检测（快速响应拔插，彻底解决 Gamescope 下不发 XRandR 信号的问题）
+            # 150ms DRM 轮询补偿 Gamescope 下不发 XRandR 事件的情况
             self._last_applied_res = (phys_w, phys_h)
             self._pending_readapt_res = None
             self._verify_adapt_timer = None
@@ -120,11 +120,11 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
             self._last_display_sig = self._get_display_signature()
             GLib.timeout_add(150, self._poll_drm_display_change)
 
-            # 无论是否真实 Gamescope，均显式设置目标物理尺寸，避免 surface 继承错误纵横比
+            # 显式设置窗口物理尺寸，避免纵横比继承错误
             self.set_default_size(phys_w, phys_h)
             self.resize(phys_w, phys_h)
 
-            # 真实游戏模式(Gamescope)下全屏；桌面预览调试时根据屏幕分辨率自适应
+            # 真实 Gamescope 下全屏；桌面预览时按普通窗口自适应
             if (os.environ.get("XDG_CURRENT_DESKTOP") == "gamescope" or os.environ.get("SteamTenfoot") == "1") and os.environ.get("DEKISUGI_TEST_GAMEMODE") != "1":
                 self.fullscreen()
                 self._is_fs = True
@@ -137,7 +137,7 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
         self.set_position(Gtk.WindowPosition.CENTER)
         self.set_border_width(4)
 
-        # 隐藏而非退出，并在失焦/移动/最小化/隐藏时强力收敛悬浮气泡
+        # 关闭时隐藏到托盘，并在失焦/隐藏时收起悬浮气泡
         self._last_win_geom = None
         self._win_is_visible = bool(not minimized or self.is_game_mode)
         self._monitor_wakeup = threading.Event()
@@ -151,14 +151,12 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
         self.connect("window-state-event", self._on_window_state_event)
         self.connect("configure-event", self._on_win_configure)
 
-        # 确保配置目录存在
         self.base_dir = BASE_DIR
         self.config_dir = os.path.join(self.base_dir, "config")
         self.settings_file = os.path.join(self.config_dir, "settings.json")
         os.makedirs(self.config_dir, exist_ok=True)
         self.clash_api = ClashApiClient(self.base_dir)
 
-        # 节点状态及缓存
         self._current_nodes_tab = "groups"
         self._current_outbound_mode = "rule"
         self._group_cards = {}
@@ -188,10 +186,9 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
         self._config_debounce_id = None
         self._setup_system_event_monitors()
 
-        # 初始化设置
         self.settings = self._load_settings()
 
-        # 加载 CSS (游戏模式使用暗色主题，桌面模式使用亮色主题)
+        # 按模式加载对应 CSS
         css_provider = Gtk.CssProvider()
         if self.is_game_mode:
             css_provider.load_from_data(CSS_GAME_MODE.encode('utf-8'))
@@ -200,7 +197,7 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
                 settings.set_property("gtk-application-prefer-dark-theme", True)
             self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK)
             
-            # 仅在真实掌机游戏模式 (Gamescope/Steam Big Picture) 下隐藏鼠标指针，桌面测试环境保留正常鼠标指针
+            # 仅真实 Gamescope/Big Picture 隐藏鼠标指针
             is_real_gamescope = (
                 os.environ.get("XDG_CURRENT_DESKTOP") == "gamescope" or 
                 os.environ.get("SteamTenfoot") == "1"
@@ -224,7 +221,7 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
             settings = Gtk.Settings.get_default()
             if settings:
                 settings.set_property("gtk-application-prefer-dark-theme", False)
-                # 桌面模式 1x 低分屏锐度优化：仅作用于本进程，不改动系统配置且不影响游戏模式
+                # 桌面 1x 屏幕字体渲染设置（仅作用于本进程）
                 for _prop, _val in (
                     ("gtk-xft-antialias", 1),
                     ("gtk-xft-hinting", 1),
@@ -240,11 +237,10 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
             Gtk.STYLE_PROVIDER_PRIORITY_USER
         )
 
-        # 主容器 Overlay (用于 Toast 覆盖)
+        # 顶层 Overlay（承载 Toast）
         self.overlay = Gtk.Overlay()
         self.add(self.overlay)
         
-        # --- Toast 覆盖层 ---
         self.toast_revealer = Gtk.Revealer()
         self.toast_revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_UP)
         self.toast_revealer.set_halign(Gtk.Align.CENTER)
@@ -260,16 +256,15 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
         self.toast_revealer.add(toast_box)
         self.toast_revealer.set_reveal_child(False)
 
-        # ===== 统一布局架构：左侧导航轨 + 右侧多视图容器 (全屏饱满铺满，无大黑边) =====
+        # 主布局：左侧导航栏 + 右侧多视图
         self._toggle_engine_handler_id = None
         self.root_hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         self.overlay.add(self.root_hbox)
 
-        # 1. 侧边栏导航轨 (桌面 60px / 游戏模式 68px，包含：面板、节点、打开WebUI、检查更新)
+        # 左侧导航栏（桌面 60px / 游戏模式 68px）
         self.nav_rail = self._build_nav_rail()
         self.root_hbox.pack_start(self.nav_rail, False, False, 0)
 
-        # 2. 多视图容器
         self.view_stack = Gtk.Stack()
         if self.is_game_mode:
             self.root_hbox.set_halign(Gtk.Align.FILL)
@@ -293,7 +288,7 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
             self.view_stack.set_transition_type(Gtk.StackTransitionType.NONE)
             self.root_hbox.pack_start(self.view_stack, True, True, 0)
 
-        # Tab 1: 主面板视图 (游戏模式下为 _build_game_mode_ui，桌面模式下为 _build_home_view)
+        # 面板页
         if self.is_game_mode:
             self.home_view = self._build_game_mode_ui()
             self.home_view.set_hexpand(True)
@@ -302,14 +297,14 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
             self.home_view = self._build_home_view()
         self.view_stack.add_named(self.home_view, "panel")
 
-        # Tab 2: 节点管理视图 (暗/亮主题自适应)
+        # 节点页
         self.nodes_view = self._build_nodes_view()
         if self.is_game_mode:
             self.nodes_view.set_hexpand(True)
             self.nodes_view.set_vexpand(True)
         self.view_stack.add_named(self.nodes_view, "nodes")
 
-        # Tab 3: 高级配置与网络修复视图 (L-24)
+        # 高级设置页
         self.advanced_view = self._build_advanced_view()
         if self.is_game_mode:
             self.advanced_view.set_hexpand(True)
@@ -318,7 +313,7 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
 
         self._start_tab = os.environ.pop("DEKISUGI_START_TAB", None)
         self.view_stack.set_visible_child_name("panel")
-        self.gm_stack = self.view_stack  # 兼容引用
+        self.gm_stack = self.view_stack
 
         if self.is_game_mode:
             try:
@@ -335,11 +330,11 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
             self._apply_start_tab(self._start_tab)
             GLib.idle_add(lambda: self._apply_start_tab(self._start_tab) or False)
         
-        # 桌面模式才需要托盘
+        # 仅桌面模式创建托盘
         if not self.is_game_mode:
             self.init_tray()
 
-        # 初始化核心服务状态并在后台持续监控 (单守护线程长驻，0 堆栈震荡)
+        # 后台监控核心状态
         self._core_status = "stopped"
         self._cached_mihomo_pid = None
         self._last_core_running = self._is_core_running()
@@ -351,17 +346,17 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
         self._init_config_file_watcher()
         self._start_core_status_monitor()
 
-        # 启动时同步出站模式；仅在窗口可见且处于节点页或游戏模式时加载节点树，托盘静默启动延迟到打开面板/节点页再建树
+        # 同步出站模式；托盘静默启动时延迟到打开面板或节点页再构建节点树
         if self._last_core_running:
             self.clash_api.get_configs_async(self._on_configs_loaded)
             if self.is_game_mode or (not self._started_minimized and hasattr(self, 'view_stack') and self.view_stack.get_visible_child_name() == "nodes"):
                 self._load_nodes_data()
         self.connect("map-event", lambda *_: self._cancel_hide_release_timer() or False)
 
-        # 后台启动扫码配置服务
+        # 启动扫码配置 HTTP 服务
         threading.Thread(target=start_web_server, daemon=True).start()
 
-        # 桌面模式下首启自动注册到 Steam/GameMode 并补齐封面（用户主动删除后不再强行复活）
+        # 桌面首启自动注册 Steam 非游戏快捷方式（手动删除后不再重加）
         if not self.is_game_mode:
             self._auto_setup_gamemode_bg()
         self._start_core_compat_check_async()
@@ -1035,7 +1030,7 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
 
         def _show_panel(_):
             self._cancel_hide_release_timer()
-            # Wayland 下绕过焦点防窃取的终极 Trick：先彻底隐藏（Unmap），然后再重新显示
+            # Wayland 下先 hide 再 show 以便重新拿到焦点
             self.hide()
             self.deiconify()
             self.set_keep_above(True)
@@ -1061,7 +1056,7 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
                     pass
             threading.Thread(target=_refresh_on_open, daemon=True).start()
 
-        # 1. 最上方彩色状态指示项 (使用 RGBA PNG Pixbuf 并保持 sensitive=True，避免系统字体变灰或 Qt Disabled 去色)
+        # 顶部状态项（保持 sensitive=True 避免主题把图标去色）
         is_running = self._is_core_running()
         self._tray_dot_pixbufs = {
             "running": self._make_tray_dot_pixbuf("#42B86A", "#2E8B4E", 16),
@@ -1086,19 +1081,19 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
 
         menu.append(Gtk.SeparatorMenuItem())
 
-        # 2. Panel (置于 WebUI 上方)
+        # Panel
         item_panel = Gtk.MenuItem(label="Panel")
         item_panel.connect("activate", _show_panel)
         menu.append(item_panel)
 
-        # 3. WebUI
+        # WebUI
         item_webui = Gtk.MenuItem(label="WebUI")
         item_webui.connect("activate", lambda _: self._on_open_panel(None))
         menu.append(item_webui)
 
         menu.append(Gtk.SeparatorMenuItem())
 
-        # 4. 条件展示核心启停操作 (停止态显示 Start，运行态显示 Restart + Stop)
+        # 按运行状态显示 Start 或 Restart/Stop
         self.tray_item_start = Gtk.MenuItem(label="Start")
         self.tray_item_start.connect("activate", lambda _: self._on_start_engine(None))
         menu.append(self.tray_item_start)
@@ -1230,7 +1225,7 @@ ExecStart={sys.executable} {MAIN_SCRIPT} --cleanup-proxy
     is_game_mode = is_game_mode_active()
 
     if is_game_mode and args.minimized:
-        # 游戏模式下无系统托盘，禁止静默后台运行以防阻碍 Steam 调度
+        # 游戏模式无托盘，不支持静默后台启动
         sys.exit(0)
 
     ensure_mihomo_executable(BASE_DIR)
@@ -1239,7 +1234,7 @@ ExecStart={sys.executable} {MAIN_SCRIPT} --cleanup-proxy
     Gtk.Window.set_default_icon_from_file(os.path.join(BASE_DIR, "dekisugi.png"))
     GLib.set_prgname('Dekisugi')
 
-    # 游戏模式下作为独立进程运行（避免 D-Bus 单实例接管导致 Steam 启动状态丢失与反复转圈）
+    # 游戏模式禁用 D-Bus 单实例，避免 Steam 启动态丢失
     if is_game_mode:
         app = Gtk.Application(application_id=None)
     else:

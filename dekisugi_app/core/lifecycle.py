@@ -275,7 +275,7 @@ def graceful_stop_core(skip_delayed_dns_flush=False, stop_systemd_service=True, 
                 except Exception as e:
                     log_app_error("graceful_stop_core.systemd", e)
 
-            # Terminate any remaining path-scoped mihomo processes cleanly (SIGTERM 1.5s -> SIGKILL 1.0s w/ confirm)
+            # Stop any remaining mihomo processes scoped to base_dir
             pids = _list_mihomo_pids(base_dir)
             for pid in pids:
                 if not terminate_process_with_confirm(pid, grace_sec=1.5, kill_sec=1.0):

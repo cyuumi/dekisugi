@@ -23,7 +23,7 @@ class YamlHighlightSpan(NamedTuple):
     kind: YamlTokenKind
 
 
-# Morandi Light+ color palette (aligned with dekisugiwin YamlEditorDialog Style B)
+# YAML/URI syntax colors
 COL_EDITOR_BG = "#FFFFFF"
 COL_GUTTER_BG = "#F5F3EE"
 COL_GUTTER_BORDER = "#E2DDD2"
@@ -209,7 +209,7 @@ def _find_mapping_colon(line: str, start: int) -> int:
         if c == ":":
             if j + 1 == n or line[j + 1] in (" ", "\t", "#"):
                 return j
-            # Could be host:port in a flow/list value; keep scanning? No, a key wouldn't have host:port before ':' unless URL
+            # Skip host:port inside flow/list values
             return -1
         if c in (",", "{", "}", "[", "]"):
             return -1

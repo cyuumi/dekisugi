@@ -178,7 +178,7 @@ def set_dekisugi_titlebar_text(window, text):
 
 
 def build_dekisugi_titlebar(window, title, show_minimize=False, show_maximize=False, show_close=True, on_close=None):
-    """Build edge-flush Morandi HeaderBar using custom SVG buttons (no native titlebutton gap)."""
+    """Build custom HeaderBar with edge-flush SVG window control buttons."""
     hb = Gtk.HeaderBar()
     hb.set_show_close_button(False)
     hb.set_has_subtitle(False)
@@ -326,7 +326,7 @@ def attach_dialog_to_parent(dialog, parent, resizable=False, show_minimize=False
 
 
 def draw_vector_badge(cr, icon_type, size=44):
-    """Draw 44x44 Morandi circular pure-vector badge using Cairo geometry matching CenterMsgBox.cs."""
+    """Draw 44x44 circular vector badge using Cairo."""
     styles = {
         "warning": ("#FBF2E9", "#ECD8C5", "#B87B3B"),
         "power": ("#FBF2E9", "#ECD8C5", "#B87B3B"),

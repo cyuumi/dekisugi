@@ -78,7 +78,7 @@ def _draw_artwork_emblem(cr, icon_path, cx, cy, sz, glow_r):
     cr.arc(cx, cy, glow_r, 0, 2 * math.pi)
     cr.fill()
 
-    # Subtle outer translucent ring
+    # Outer ring
     cr.save()
     cr.arc(cx, cy, sz * 0.54, 0, 2 * math.pi)
     cr.set_source_rgba(1.0, 1.0, 1.0, 0.10)
@@ -133,7 +133,7 @@ def _draw_morandi_backdrop(cr, w, h, focus_x=0.5, focus_y=0.38, include_network_
     cr.rectangle(0, 0, w, h)
     cr.fill()
 
-    # Subtle bottom-right berry warmth
+    # Bottom-right accent
     berry = cairo.RadialGradient(w * 0.88, h * 0.88, 10, w * 0.88, h * 0.88, max(w, h) * 0.55)
     berry.add_color_stop_rgba(0.0, 0.573, 0.239, 0.302, 0.18)
     berry.add_color_stop_rgba(1.0, 0.573, 0.239, 0.302, 0.0)
@@ -151,7 +151,7 @@ def _draw_morandi_backdrop(cr, w, h, focus_x=0.5, focus_y=0.38, include_network_
             cr.stroke()
         cr.restore()
 
-    # Hairline subtle accent borders
+    # Accent borders
     cr.save()
     cr.rectangle(0, 0, w, 3)
     top_bar = cairo.LinearGradient(0, 0, w, 0)
@@ -209,13 +209,13 @@ def _generate_steam_grid_artwork(base_dir: str, grid_dir: str, appid: int, force
         _draw_artwork_pango_text(cr, "STEAMOS PROXY MANAGER", "Noto Sans SemiBold 18px", tx + 2, 248, w - tx - 40, "left", (0.65, 0.72, 0.80, 0.96), letter_spacing=4.2, shadow=False)
         _save_surface(surf, targets["wide"])
 
-    # 3. Hero Banner (1920x620) - pure atmospheric art on right, clean dark space on left for logo overlay
+    # 3. Hero Banner (1920x620): emblem on right, blank left area for logo overlay
     if force or not (os.path.exists(targets["hero"]) and os.path.getsize(targets["hero"]) > 512):
         w, h = 1920, 620
         surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
         cr = cairo.Context(surf)
         _draw_morandi_backdrop(cr, w, h, focus_x=0.76, focus_y=0.48, include_network_lines=True)
-        # Additional right-side ambient glow & stylized network constellation nodes
+        # Right-side glow and network nodes
         rx, ry = w * 0.76, h * 0.48
         halo = cairo.RadialGradient(rx, ry, 20, rx, ry, 420)
         halo.add_color_stop_rgba(0.0, 0.17, 0.91, 0.84, 0.20)
@@ -225,7 +225,7 @@ def _generate_steam_grid_artwork(base_dir: str, grid_dir: str, appid: int, force
         cr.arc(rx, ry, 420, 0, 2 * math.pi)
         cr.fill()
 
-        # Network mesh lines & soft glowing nodes on right side (drawn behind the emblem)
+        # Mesh lines and nodes behind emblem
         nodes = [(1160, 430), (1280, 145), (1460, 300), (1665, 140), (1775, 425), (1295, 495)]
         edges = [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 0), (1, 3), (2, 4)]
         cr.save()
@@ -248,7 +248,7 @@ def _generate_steam_grid_artwork(base_dir: str, grid_dir: str, appid: int, force
             cr.fill()
         cr.restore()
 
-        # Crisp, full-opacity Dekisugi emblem in front of the constellation
+        # Dekisugi emblem
         _draw_artwork_emblem(cr, icon_src, rx, ry, 288, 260)
         _save_surface(surf, targets["hero"])
 
@@ -257,7 +257,7 @@ def _generate_steam_grid_artwork(base_dir: str, grid_dir: str, appid: int, force
         w, h = 960, 260
         surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
         cr = cairo.Context(surf)
-        # Soft emblem on left + bold crisp title for overlay legibility
+        # Emblem + title
         _draw_artwork_emblem(cr, icon_src, 114, h * 0.5, 148, 110)
         tx = 216
         _draw_artwork_pango_text(cr, "DEKISUGI", "Noto Sans Bold 76px", tx, 56, w - tx - 24, "left", (0.98, 0.99, 1.0, 1.0), letter_spacing=7.0, shadow=True)

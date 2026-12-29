@@ -75,7 +75,7 @@ def resolve_safe_provider_dest_path(config_file_path, provider_name, sub_path):
     dest_joined = os.path.join(cfg_real, candidate_rel)
     dest_real = os.path.realpath(dest_joined)
 
-    # Strict prefix guard against sibling-prefix bypass (e.g. config_evil) and symlink escape
+    # Reject sibling-prefix bypasses (e.g. config_evil) and symlink escapes
     if not dest_real.startswith(cfg_real + os.sep):
         return None
 
