@@ -508,8 +508,13 @@ def package_releases(root: str, version: str, mihomo_tag: str, zashboard_tag: st
     g_tag = geo_rel["tag_name"]
 
     def _find_asset(rel: dict, exact_name: str) -> dict:
-        for a in rel.get("assets") or []:
+        assets = rel.get("assets") or []
+        for a in assets:
             if a.get("name") == exact_name:
+                return a
+        target_lower = exact_name.lower()
+        for a in assets:
+            if (a.get("name") or "").lower() == target_lower:
                 return a
         raise RuntimeError(f"Asset {exact_name} not found in release {rel.get('tag_name')}")
 
@@ -537,6 +542,13 @@ def package_releases(root: str, version: str, mihomo_tag: str, zashboard_tag: st
 
         zash_dir = os.path.join(dl, "zash")
         _safe_extract_zip(z_zip, zash_dir)
+        zash_entries = [e for e in os.listdir(zash_dir) if not e.startswith("__MACOSX")]
+        if len(zash_entries) == 1 and os.path.isdir(os.path.join(zash_dir, zash_entries[0])):
+            zash_src = os.path.join(zash_dir, zash_entries[0])
+        else:
+            zash_src = zash_dir
+        if not os.path.isfile(os.path.join(zash_src, "index.html")):
+            raise RuntimeError(f"Zashboard archive missing index.html under {zash_src}")
 
         variants = [
             ("standard", f"dekisugi-linux-amd64-{ver}", m_std_gz),
@@ -553,7 +565,7 @@ def package_releases(root: str, version: str, mihomo_tag: str, zashboard_tag: st
             os.chmod(bin_path, 0o755)
             shutil.copy2(geoip_f, os.path.join(stage, "config", "geoip.metadb"))
             shutil.copy2(geosite_f, os.path.join(stage, "config", "GeoSite.dat"))
-            shutil.copytree(zash_dir, os.path.join(stage, "config", "Web", "Zash"))
+            shutil.copytree(zash_src, os.path.join(stage, "config", "Web", "Zash"))
 
             res = subprocess.run([bin_path, "-d", os.path.join(stage, "config"), "-f", os.path.join(stage, "config", "default.yaml"), "-t"], capture_output=True, text=True)
             if res.returncode != 0:
