@@ -27,7 +27,7 @@
 **dekisugi** is an open-source (GPL-3.0), zero-pip Linux control panel for Mihomo (Clash.Meta). It focuses on predictable core lifecycle management, reliable system network restoration, and native support for both Desktop Mode and SteamOS / Bazzite GameMode.
 
 - **Zero-pip Native GTK3 + Cairo**: Uses only system Python 3, GTK3, Cairo, and `AppIndicator3`/`AyatanaAppIndicator3` fallback under [`dekisugi_app/`](dekisugi_app/). Headless CLI actions (`--start`, `--start-foreground`, `--stop`, `--cleanup-proxy`, `--update`, `--pull-native`) never import GTK or Cairo.
-- **Desktop + Fullscreen GameMode UI**: Includes a compact desktop control panel with tray menu alongside a fullscreen gamepad-friendly GameMode interface with DRM display hotplug rescaling and offline QR code sharing.
+- **Desktop + Fullscreen GameMode UI**: Includes a compact desktop control panel with tray menu alongside a streamlined fullscreen GameMode interface (floating top bar with `LB/RB` Panel/Nodes switching, balanced 50/50 dual columns, DRM display hotplug rescaling, and GameMode-only token-protected QR subscription setup).
 - **Predictable `systemd --user` Lifecycle**: Manages `bin/mihomo` via `dekisugi-core.service` (`Type=notify`), serializes core and system-proxy operations with `CORE_LIFECYCLE_LOCK` / `_SYSTEM_PROXY_LOCK`, refuses to report fake stop success when a process stays alive, and attaches `OnFailure=dekisugi-core-cleanup.service` for crash cleanup.
 - **Suspend/Resume Recovery & Low Idle Overhead**: Subscribes to `org.freedesktop.login1` `PrepareForSleep` via `Gio.DBus` to verify TUN, drop stale connections, and flush DNS after waking up; stops `/proc` metric sampling and backs off polling while hidden in the tray.
 - **Modular Overrides & Custom Nodes**: Keeps user customizations isolated inside `config/overrides/*.yaml`, merged non-destructively into `config/runtime.yaml` with a built-in syntax-highlighted YAML/URI editor, 3-state `Chain-Relay` assembly, and `mihomo -t` validation.
@@ -47,6 +47,9 @@
 - **Modular Overrides & Chain-Relay Nodes**
   - Separate override blocks for `ports`, `dns`, `sniffer`, `hosts`, `rules` (`+rules` / `rules+` / replace), and `nodes`, plus automatic migration from legacy single-file `config/override.yaml`.
   - Supports 12 proxy URI schemes, residential shorthand, forgiving YAML import, and `DIRECT` / `RELAY_ENTRY` / `RELAY_EXIT` role cycling without leaking internal metadata into `runtime.yaml`.
+- **GameMode-only LAN QR Subscription Setup (`18080`)**:
+  - Opens port `18080` only while GameMode is running and closes it immediately on exit or `SIGTERM`/`SIGINT` (Desktop mode and tray residency never listen).
+  - Embeds a per-session random token in the QR code URL (`HttpOnly; SameSite=Strict` cookie + non-cookie POST CSRF check), hot-reloads Mihomo and refreshes providers automatically on save/pull without restarting the core.
 - **SteamOS / Bazzite Out-of-the-Box Support**
   - Portable `Dekisugi.desktop` + `Start_Dekisugi.sh` launcher (auto-fixes executable bits and updates menu/desktop/autostart/Steam paths when the folder is moved).
   - System proxy mode works without a SteamOS user password; password checks and one-time `pkexec` authorization run only when enabling TUN mode or Portal Bypass.
@@ -68,7 +71,7 @@
 #### Quick Steps
 1. Download the matching `.tar.gz` archive (prefer `.tar.gz` to preserve executable bits) and extract it to a fixed directory (e.g., `~/Applications/dekisugi`).
 2. Double-click **`Dekisugi.desktop`** (`Dekisugi (Start)`) in Dolphin or run `./Start_Dekisugi.sh` in a terminal. **Do not double-click `dekisugi.py`** directly, as file managers usually open `.py` files in a text editor.
-3. Keep `Dekisugi.desktop` and `Start_Dekisugi.sh` together in the extracted folder. If you move the folder later, launch `Dekisugi.desktop` once from the new location to refresh menu, desktop, autostart, and Steam shortcut paths.
+3. Keep `Dekisugi.desktop` and `Start_Dekisugi.sh` together in the extracted folder. If you move or rename the folder later, launch `Dekisugi.desktop` once from the new location to refresh menu, desktop, autostart, and Steam shortcut paths. (If Steam is running during the move, exit Steam once before relaunching so `shortcuts.vdf` updates cleanly; if the core was left running in background, click **Restart Service** once.)
 4. On first launch, paste 1–3 subscription URLs in **Enhanced Mode** and click **Save URLs** (or download and validate a native config in **Original Mode**), then start the core.
 5. **Passwordless SteamOS note**: System proxy mode, subscriptions, delay tests, autostart, and GameMode shortcut creation do **not** require a user password. Only **TUN Mode** and **Portal Bypass** prompt for one-time authorization; if no password is set yet, the UI guides you to run `passwd` in `Konsole`.
 
@@ -122,7 +125,7 @@ python3 -m unittest discover -s tests -v
 **dekisugi** 是一款面向 SteamOS、Bazzite 与常规 Linux 桌面的开源（GPL-3.0）Mihomo 控制面板，强调低占用、稳定的生命周期管理和退出后的网络状态还原，同时提供桌面面板/托盘界面与掌机 GameMode 全屏手柄界面。
 
 - **零 pip 依赖原生 GTK3 + Cairo**：源码位于 [`dekisugi_app/`](dekisugi_app/)，仅依赖系统自带 Python 3、GTK3、Cairo 与 `AppIndicator3`/`AyatanaAppIndicator3` 自动回退；无头 CLI 命令（`--start`、`--start-foreground`、`--stop`、`--cleanup-proxy`、`--update`、`--pull-native`）不加载 GTK/Cairo。
-- **桌面 + GameMode 双界面**：桌面端提供紧凑面板与托盘菜单，GameMode 提供全屏手柄导航界面，支持外接屏 DRM 热插拔缩放和离线二维码配置。
+- **桌面 + GameMode 双界面**：桌面端提供紧凑面板与托盘菜单，GameMode 提供精简全屏手柄界面（悬浮顶栏 `LB/RB` 切换「面板 / 节点」、对称双列等高布局、外接屏 DRM 热插拔缩放以及仅 GameMode 启用的带令牌扫码订阅配置）。
 - **稳定的 `systemd --user` 托管**：通过 `dekisugi-core.service`（`Type=notify`）运行 `bin/mihomo`，使用 `CORE_LIFECYCLE_LOCK` / `_SYSTEM_PROXY_LOCK` 串行化启停与代理操作；核心未能确认退出时不会假报成功，并配备 `OnFailure=dekisugi-core-cleanup.service` 处理崩溃后的残留代理清理。
 - **休眠唤醒自愈与低后台占用**：通过 `Gio.DBus` 订阅 `org.freedesktop.login1` 的 `PrepareForSleep` 信号，唤醒后核验 TUN、清理旧连接并刷新 DNS；隐藏到托盘时跳过 `/proc` 内存采样并拉长轮询间隔。
 - **模块化覆写与自定义节点**：个人定制保存在 `config/overrides/*.yaml`，动态合并到 `config/runtime.yaml`，内置高亮 YAML/URI 编辑器、三态 `Chain-Relay` 链式代理组装和 `mihomo -t` 校验。
@@ -142,6 +145,9 @@ python3 -m unittest discover -s tests -v
 - **模块化覆写与链式代理**
   - 独立管理 `ports`、`dns`、`sniffer`、`hosts`、`rules`（支持 `+rules` / `rules+` / 整表替换）和 `nodes`，自动兼容迁移旧版单文件 `config/override.yaml`。
   - 支持 12 种常见代理 URI、住宅代理简写与容错 YAML 导入，节点支持 `直连 Direct` / `前置 Entry` / `落地 Exit` 三态切换且不把内部元数据写入 `runtime.yaml`。
+- **仅 GameMode 启用的扫码订阅配置（`18080`）**
+  - 仅在 GameMode 打开时监听 `18080`，退出或收到 `SIGTERM`/`SIGINT` 立即关闭（桌面模式和托盘常驻完全不监听）。
+  - 二维码内嵌会话级随机令牌（`HttpOnly; SameSite=Strict` Cookie + 非 Cookie POST 防 CSRF）；手机保存增强订阅或拉取原生配置后自动重建 `runtime.yaml` 并热重载内核，无需手动重启服务。
 - **SteamOS / Bazzite 适配**
   - 自带便携启动器 `Dekisugi.desktop` 和 `Start_Dekisugi.sh`（自动修复可执行权限，搬移文件夹后可自动修正菜单、桌面、自启及 Steam 快捷方式路径）。
   - 系统代理模式无需设置 SteamOS 用户密码；仅开启 TUN 或禁用门户检测时按需检查密码并通过 `pkexec` 授权一次。
@@ -162,7 +168,7 @@ python3 -m unittest discover -s tests -v
 #### 快速上手
 1. 下载对应的 `.tar.gz` 发行包（推荐 `.tar.gz` 以保留可执行权限），解压到固定目录（如 `~/Applications/dekisugi`）。
 2. 在 Dolphin 中双击 **`Dekisugi.desktop`**（显示为 `Dekisugi (Start)`），或在终端运行 `./Start_Dekisugi.sh`。**不要直接双击 `dekisugi.py`**，文件管理器通常会用文本编辑器打开它。
-3. 请保持 `Dekisugi.desktop` 和 `Start_Dekisugi.sh` 位于同一目录。后续若移动整个文件夹，在新位置双击一次 `Dekisugi.desktop` 即可同步更新快捷方式、自启项与 Steam 路径。
+3. 请保持 `Dekisugi.desktop` 和 `Start_Dekisugi.sh` 位于同一目录。后续若移动或重命名整个文件夹，在新位置双击一次 `Dekisugi.desktop` 即可同步更新快捷方式、自启项与 Steam 路径（若移动时 Steam 正在运行，需先退出一次 Steam 再重开以刷新 `shortcuts.vdf`；若核心此前留在后台运行，重开面板后点一次 **重启服务** 即可切到新路径）。
 4. 首次启动后，在 **增强模式** 填入 1–3 路订阅地址并点击 **保存地址**（或在 **原生模式** 下载并通过 `mihomo -t` 校验），再启动核心。
 5. **免密码说明**：系统代理模式、订阅更新、测速、开机自启与入库 GameMode 均无需密码；仅开启 **TUN 模式** 或 **禁用门户检测** 时会检查系统密码，未设置时会引导在 `Konsole` 执行 `passwd`。
 
