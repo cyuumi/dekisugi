@@ -2612,10 +2612,17 @@ switch.gm-tun-switch:disabled:checked slider {
     box-shadow: none;
 }
 .gm-card:disabled {
-    opacity: 0.5;
+    background-color: #1A1E24;
+    border-color: #252B34;
+    box-shadow: none;
 }
 .gm-row-title:disabled {
-    color: #6B7280;
+    color: #5C6573;
+}
+label.gm-auth-hint,
+label.gm-auth-hint:disabled {
+    color: #D49A42;
+    font-size: 11px;
 }
 button.gm-btn:disabled,
 button.gm-btn-primary:disabled,

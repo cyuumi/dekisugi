@@ -342,9 +342,34 @@ class TestLanConfigWebServer(unittest.TestCase):
         self.assertIn('qr_url = f"{display_url}/?t={token}" if token else display_url', gm_src)
         self.assertIn("qrcodegen.QrCode.encode_text(qr_url", gm_src)
         self.assertNotIn("Token: {", gm_src)
-        self.assertNotIn("Authorize once in Desktop Mode", gm_src)
+        self.assertIn("tun_ready = self._is_tun_ready()", gm_src)
+        self.assertIn("self.gm_tun_switch.set_sensitive(tun_ready)", gm_src)
+        self.assertIn("tun_box.set_sensitive(tun_ready)", gm_src)
+        self.assertIn("tun_hint.set_no_show_all(True)", gm_src)
+        self.assertIn("tun_hint.set_visible(not tun_ready)", gm_src)
+        self.assertIn("需先在桌面模式授权 · Authorize in Desktop Mode first", gm_src)
         self.assertIn("topbar.pack_start(tab_box, False, False, 0)", gm_src)
         self.assertNotIn("right_col.pack_start(btn_exit", gm_src)
+
+        dash_path = os.path.join(REPO_ROOT, "dekisugi_app", "ui", "dashboard_mixin.py")
+        with open(dash_path, "r", encoding="utf-8") as f:
+            dash_src = f.read()
+        dash_tree = ast.parse(dash_src, filename=dash_path)
+        dash_cls = next(
+            node for node in dash_tree.body if isinstance(node, ast.ClassDef) and node.name == "DashboardMixin"
+        )
+        set_tun_fn = next(
+            node for node in dash_cls.body if isinstance(node, ast.FunctionDef) and node.name == "_set_tun_switches_sensitive"
+        )
+        on_tun_fn = next(
+            node for node in dash_cls.body if isinstance(node, ast.FunctionDef) and node.name == "_on_tun_switch_toggled"
+        )
+        set_tun_src = ast.get_source_segment(dash_src, set_tun_fn)
+        on_tun_src = ast.get_source_segment(dash_src, on_tun_fn)
+        self.assertIn("self._is_tun_ready()", set_tun_src)
+        self.assertIn("self.gm_tun_switch._hint.set_visible(not cap_ready)", set_tun_src)
+        self.assertNotIn("Desktop Authorization Required", on_tun_src)
+        self.assertNotIn("CenterMsgBox.show_warning", on_tun_src)
 
         window_path = os.path.join(REPO_ROOT, "dekisugi_app", "ui", "window.py")
         with open(window_path, "r", encoding="utf-8") as f:

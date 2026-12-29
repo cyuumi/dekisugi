@@ -33,7 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **GameMode UI streamline & top header layout**:
   - Replaced the left vertical navigation rail in GameMode with a floating rounded top bar (`Dekisugi` icon/title, left-aligned `[LB] Panel | Nodes [RB]` tab pill, and right `Close Panel [B]` button).
   - Hid Desktop-only `Advanced`, `WebUI`, and `Update` actions in GameMode (and stopped building `advanced_view` in GameMode); Desktop mode stays unchanged.
-  - Balanced symmetric 50/50 dual columns (matched top `Status`/`Mode` card height and flush bottom `QR`/`Service` edges), removed the bottom exit button from the right column, hid the plaintext `Token:` label under the QR URL (token stays embedded inside the QR code), removed the TUN authorization hint line, and updated gamepad/keyboard focus navigation.
+  - Balanced symmetric 50/50 dual columns (matched top `Status`/`Mode` card height and flush bottom `QR`/`Service` edges), removed the bottom exit button from the right column, hid the plaintext `Token:` label under the QR URL (token stays embedded inside the QR code), grayed out the TUN card with an inline bilingual authorization hint when TUN is not yet authorized in Desktop Mode (hiding the hint once authorized, without popping up a Desktop modal dialog), and updated gamepad/keyboard focus navigation.
 - **Dialog window controls**:
   - Disabled maximize on `CustomNodesDialog` and removed minimize from `YamlEditorDialog` / `CodeEditorDialog`.
 

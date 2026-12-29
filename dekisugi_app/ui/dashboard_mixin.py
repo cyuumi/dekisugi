@@ -36,6 +36,7 @@ from dekisugi_app.common.system_linux import (
     detect_linux_tun_conflicts,
     diagnose_tun_environment,
     ensure_mihomo_executable,
+    resolve_system_tool,
     run_user_systemctl,
     sync_desktop_and_menu_shortcuts,
 )
@@ -808,11 +809,19 @@ class DashboardMixin:
 
 
     def _is_tun_ready(self):
-        import subprocess, os
         bin_path = os.path.join(self.base_dir, "bin", "mihomo")
+        if not os.path.exists(bin_path):
+            return False
+        getcap_bin = resolve_system_tool("getcap") or "getcap"
         try:
-            result = subprocess.run(["getcap", bin_path], capture_output=True, text=True)
-            if "cap_net_admin" in result.stdout:
+            result = subprocess.run(
+                [getcap_bin, bin_path],
+                capture_output=True,
+                text=True,
+                env=_clean_subprocess_env(),
+                timeout=2,
+            )
+            if "cap_net_admin" in (result.stdout or "").lower():
                 return True
         except Exception:
             pass
@@ -1451,11 +1460,15 @@ class DashboardMixin:
             if hasattr(self.tun_switch, '_lbl_en') and self.tun_switch._lbl_en:
                 self.tun_switch._lbl_en.set_text(self.tun_switch._orig_en if sensitive else "processing")
         if hasattr(self, 'gm_tun_switch') and self.gm_tun_switch:
-            self.gm_tun_switch.set_sensitive(tun_ready)
+            cap_ready = self._is_tun_ready()
+            gm_ready = tun_ready and cap_ready
+            self.gm_tun_switch.set_sensitive(gm_ready)
             if hasattr(self.gm_tun_switch, '_card') and self.gm_tun_switch._card:
-                self.gm_tun_switch._card.set_sensitive(tun_ready)
+                self.gm_tun_switch._card.set_sensitive(gm_ready)
             if hasattr(self.gm_tun_switch, '_lbl') and self.gm_tun_switch._lbl:
                 self.gm_tun_switch._lbl.set_markup(_T("TUN模式") if sensitive else "<span foreground='#F59E0B'>处理中\nprocessing</span>")
+            if hasattr(self.gm_tun_switch, '_hint') and self.gm_tun_switch._hint:
+                self.gm_tun_switch._hint.set_visible(not cap_ready)
 
 
     def _authorize_tun_with_pkexec(self) -> bool:
@@ -1706,14 +1719,8 @@ class DashboardMixin:
             if not self._is_tun_ready():
                 if is_game_mode_active():
                     self._safe_sync_tun_switches(False)
-                    CenterMsgBox.show_warning(
-                        self,
-                        "首次开启「TUN 模式」需要一次管理员授权（仅桌面模式可弹出授权框）。\n"
-                        "请先切回桌面模式点击开启一次 TUN 完成授权，之后在游戏模式即可一键免密切换。\n\n"
-                        "Enabling TUN Mode for the first time requires a one-time administrator authorization in Desktop Mode.\n"
-                        "Please switch to Desktop Mode to authorize once first; afterward it toggles seamlessly in GameMode.",
-                        title="需要桌面模式授权 / Desktop Authorization Required",
-                    )
+                    self._set_tun_switches_sensitive(True)
+                    self._toast("需先在桌面模式授权 · Authorize in Desktop Mode first")
                     return
                 if not check_user_password_set():
                     self._safe_sync_tun_switches(False)

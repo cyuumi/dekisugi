@@ -774,6 +774,9 @@ class GameModeMixin:
                 .gm-row-desc, .gm-card-desc {{
                     font-size: {int(12 * scale)}px;
                 }}
+                .gm-auth-hint {{
+                    font-size: {int(11 * scale)}px;
+                }}
                 .gm-btn, .gm-btn-primary, .gm-btn-success, .gm-btn-warning, .gm-btn-danger {{
                     min-height: {int(48 * scale)}px;
                     padding: {int(8 * scale)}px {int(14 * scale)}px;
@@ -1253,16 +1256,28 @@ class GameModeMixin:
         tun_hbox.pack_start(tun_lbl, True, True, 0)
 
         self.gm_tun_switch = Gtk.Switch()
-        self.gm_tun_switch.set_active(self.settings.get("TunMode", False))
+        tun_ready = self._is_tun_ready()
+        self.gm_tun_switch.set_active(bool(self.settings.get("TunMode", False)) and tun_ready)
         self.gm_tun_switch.set_valign(Gtk.Align.CENTER)
         self.gm_tun_switch.get_style_context().add_class("gm-tun-switch")
         self.gm_tun_switch._card = tun_box
         self.gm_tun_switch._lbl = tun_lbl
-        self.gm_tun_switch.set_sensitive(True)
-        tun_box.set_sensitive(True)
+        self.gm_tun_switch.set_sensitive(tun_ready)
+        tun_box.set_sensitive(tun_ready)
         self.gm_tun_switch.connect("notify::active", self._gm_on_tun_switch)
         tun_hbox.pack_end(self.gm_tun_switch, False, False, 0)
         tun_box.pack_start(tun_hbox, True, True, 0)
+
+        tun_hint = Gtk.Label(
+            label="需先在桌面模式授权 · Authorize in Desktop Mode first",
+            xalign=0,
+        )
+        tun_hint.set_line_wrap(True)
+        tun_hint.get_style_context().add_class("gm-auth-hint")
+        tun_hint.set_no_show_all(True)
+        tun_hint.set_visible(not tun_ready)
+        self.gm_tun_switch._hint = tun_hint
+        tun_box.pack_start(tun_hint, False, False, 0)
 
         _bind_card_toggle(tun_box, self.gm_tun_switch)
         right_col.pack_start(tun_box, True, True, 0)
