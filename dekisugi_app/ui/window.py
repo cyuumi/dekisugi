@@ -48,7 +48,7 @@ from dekisugi_app.core.lifecycle import (
     stop_daemon_global,
 )
 from dekisugi_app.core.update_service import UpdateService
-from dekisugi_app.core.web_server import start_web_server
+from dekisugi_app.core.web_server import generate_session_token, start_web_server
 from dekisugi_app.core.yaml_config import get_active_yaml_path, load_settings_global
 from dekisugi_app.steam.gamepad import GamepadController
 from dekisugi_app.ui.advanced_mixin import AdvancedViewMixin
@@ -256,37 +256,51 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
         self.toast_revealer.add(toast_box)
         self.toast_revealer.set_reveal_child(False)
 
-        # 主布局：左侧导航栏 + 右侧多视图
+        # 主布局：游戏模式用顶栏双标签，桌面模式用左侧导航栏
         self._toggle_engine_handler_id = None
-        self.root_hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
-        self.overlay.add(self.root_hbox)
-
-        # 左侧导航栏（桌面 60px / 游戏模式 68px）
-        self.nav_rail = self._build_nav_rail()
-        self.root_hbox.pack_start(self.nav_rail, False, False, 0)
-
-        self.view_stack = Gtk.Stack()
+        self.gm_topbar = None
+        self.nav_rail = None
         if self.is_game_mode:
+            self.root_hbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
             self.root_hbox.set_halign(Gtk.Align.FILL)
             self.root_hbox.set_valign(Gtk.Align.FILL)
             self.root_hbox.set_margin_start(20)
             self.root_hbox.set_margin_end(20)
             self.root_hbox.set_margin_top(16)
             self.root_hbox.set_margin_bottom(16)
-            self.root_hbox.set_spacing(18)
-            self.nav_rail.set_valign(Gtk.Align.FILL)
+            self.overlay.add(self.root_hbox)
+
+            self.nav_rail = None
+            self.btn_nav_advanced = None
+            self.btn_nav_webui = None
+            self.btn_nav_update = None
+
+            self.gm_topbar = self._build_game_mode_header()
+            self.root_hbox.pack_start(self.gm_topbar, False, False, 0)
+
+            self.view_stack = Gtk.Stack()
             self.view_stack.set_homogeneous(True)
             self.view_stack.set_transition_type(Gtk.StackTransitionType.NONE)
             self.view_stack.set_hexpand(True)
             self.view_stack.set_vexpand(True)
             self.root_hbox.pack_start(self.view_stack, True, True, 0)
         else:
+            self.root_hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+            self.overlay.add(self.root_hbox)
+
+            self.nav_rail = self._build_nav_rail()
+            self.root_hbox.pack_start(self.nav_rail, False, False, 0)
+
+            self.view_stack = Gtk.Stack()
             self.root_hbox.set_size_request(812, 366)
             self.root_hbox.set_halign(Gtk.Align.FILL)
             self.root_hbox.set_valign(Gtk.Align.FILL)
             self.root_hbox.set_spacing(0)
             self.view_stack.set_transition_type(Gtk.StackTransitionType.NONE)
             self.root_hbox.pack_start(self.view_stack, True, True, 0)
+
+        self._web_server = None
+        self._web_token = generate_session_token() if self.is_game_mode else ""
 
         # 面板页
         if self.is_game_mode:
@@ -304,12 +318,12 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
             self.nodes_view.set_vexpand(True)
         self.view_stack.add_named(self.nodes_view, "nodes")
 
-        # 高级设置页
-        self.advanced_view = self._build_advanced_view()
+        # 仅桌面模式构建高级设置页
         if self.is_game_mode:
-            self.advanced_view.set_hexpand(True)
-            self.advanced_view.set_vexpand(True)
-        self.view_stack.add_named(self.advanced_view, "advanced")
+            self.advanced_view = None
+        else:
+            self.advanced_view = self._build_advanced_view()
+            self.view_stack.add_named(self.advanced_view, "advanced")
 
         self._start_tab = os.environ.pop("DEKISUGI_START_TAB", None)
         self.view_stack.set_visible_child_name("panel")
@@ -353,8 +367,13 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
                 self._load_nodes_data()
         self.connect("map-event", lambda *_: self._cancel_hide_release_timer() or False)
 
-        # 启动扫码配置 HTTP 服务
-        threading.Thread(target=start_web_server, daemon=True).start()
+        # 仅在 GameMode 启动局域网扫码配置服务，退出/销毁时关闭
+        if self.is_game_mode:
+            self._web_server = start_web_server(
+                token=self._web_token,
+                on_config_applied=self._on_web_config_applied,
+            )
+        self.connect("destroy", lambda *_: self._stop_web_server())
 
         # 桌面首启自动注册 Steam 非游戏快捷方式（手动删除后不再重加）
         if not self.is_game_mode:
@@ -611,6 +630,36 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
             self._dbus_subs.clear()
 
 
+    def _on_web_config_applied(self, mode, status):
+        def _refresh():
+            try:
+                self._sync_all_files_from_disk(force_overwrite=False)
+                if status == "reloaded":
+                    if self._is_core_running():
+                        cur_tab = self.view_stack.get_visible_child_name() if hasattr(self, "view_stack") else None
+                        if cur_tab == "nodes" and hasattr(self, "_load_nodes_data"):
+                            self._load_nodes_data()
+                        elif hasattr(self, "_request_stale_structure_refresh"):
+                            self._request_stale_structure_refresh()
+                    if hasattr(self, "_toast"):
+                        self._toast("✅ Saved & hot-reloaded from phone")
+            except Exception:
+                pass
+            return False
+
+        GLib.idle_add(_refresh)
+
+
+    def _stop_web_server(self):
+        srv = getattr(self, "_web_server", None)
+        self._web_server = None
+        if srv is not None:
+            try:
+                srv.stop()
+            except Exception:
+                pass
+
+
     def _on_delete_event(self, widget, event):
         NodeBubbleToolTip.get_instance().hide_tip()
         if self.is_game_mode:
@@ -653,6 +702,7 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
         else:
             clear_system_proxy_completely()
         self._cleanup_dbus_monitors()
+        self._stop_web_server()
         self._core_monitor_active = False
         self._user_stopping_or_restarting = True
         self._wake_core_monitor()
@@ -665,6 +715,8 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
     def _apply_start_tab(self, tab_name):
         if not hasattr(self, 'view_stack'):
             return False
+        if tab_name == "advanced" and (getattr(self, "is_game_mode", False) or not getattr(self, "advanced_view", None)):
+            tab_name = "panel"
         self.view_stack.set_visible_child_name(tab_name)
         if tab_name == "nodes":
             if hasattr(self, 'btn_nav_panel') and self.btn_nav_panel:
@@ -806,8 +858,7 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
     def _build_nav_rail(self):
         nav_rail = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         nav_rail.get_style_context().add_class("nav-rail-box")
-        width = 54 if getattr(self, 'is_game_mode', False) else 60
-        nav_rail.set_size_request(width, -1)
+        nav_rail.set_size_request(60, -1)
 
         self.btn_nav_panel = NavRailButton("面板", "Panel", SVG_DASHBOARD, self._on_nav_panel)
         self.btn_nav_nodes = NavRailButton("节点", "Nodes", SVG_NODES, self._on_nav_nodes)
@@ -822,11 +873,10 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
         spacer = Gtk.Box()
         nav_rail.pack_start(spacer, True, True, 0)
 
-        if not getattr(self, 'is_game_mode', False):
-            self.btn_nav_gamemode = NavRailButton("游戏模式", "Steam", SVG_GAMEPAD, lambda _: self._on_add_to_gamemode(None), is_action=True)
-            self.btn_nav_gamemode.set_no_show_all(True)
-            self.btn_nav_gamemode.hide()
-            nav_rail.pack_start(self.btn_nav_gamemode, False, False, 0)
+        self.btn_nav_gamemode = NavRailButton("游戏模式", "Steam", SVG_GAMEPAD, lambda _: self._on_add_to_gamemode(None), is_action=True)
+        self.btn_nav_gamemode.set_no_show_all(True)
+        self.btn_nav_gamemode.hide()
+        nav_rail.pack_start(self.btn_nav_gamemode, False, False, 0)
 
         nav_rail.pack_start(self.btn_nav_webui, False, False, 0)
         nav_rail.pack_start(self.btn_nav_update, False, False, 0)
@@ -1266,6 +1316,19 @@ ExecStart={sys.executable} {MAIN_SCRIPT} --cleanup-proxy
                 win._trigger_auto_proxy_delay_test(force=False)
             threading.Thread(target=lambda: GLib.idle_add(win._refresh_gamemode_entry_ui, win._is_in_gamemode()), daemon=True).start()
             GLib.timeout_add(500, lambda: win.set_keep_above(False) or False)
+
+    def _on_unix_signal():
+        for win in list(app.get_windows()):
+            if hasattr(win, "_stop_web_server"):
+                win._stop_web_server()
+        app.quit()
+        return False
+
+    for _sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, _sig, _on_unix_signal)
+        except Exception:
+            pass
 
     app.connect("activate", on_activate)
     app.run(None)

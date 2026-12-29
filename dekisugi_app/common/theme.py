@@ -2783,16 +2783,17 @@ button label {
 
 /* 游戏模式顶栏 */
 .gm-topbar {
-    background-color: #13161A;
-    border-bottom: 1px solid #23282E;
-    padding: 6px 20px;
-    min-height: 48px;
+    background-color: #1F242B;
+    border: 1px solid #2B333E;
+    border-radius: 14px;
+    padding: 8px 18px;
+    min-height: 54px;
 }
 .gm-topbar-title {
     color: #FFFFFF;
     font-size: 16px;
     font-weight: bold;
-    letter-spacing: 0.5px;
+    letter-spacing: 0.4px;
 }
 .gm-topbar-badge {
     background-color: #1A1F26;
@@ -2807,21 +2808,27 @@ button label {
 .gm-topbar-tabs {
     background-color: #16191E;
     border: 1px solid #2B333E;
-    border-radius: 20px;
+    border-radius: 18px;
     padding: 3px;
 }
 .gm-topbar-tab-btn {
     background-image: none;
     background-color: transparent;
-    border: none;
-    border-radius: 17px;
+    border: 1px solid transparent;
+    border-radius: 15px;
     box-shadow: none;
-    padding: 3px 18px;
-    min-height: 32px;
+    padding: 4px 20px;
+    min-height: 36px;
+    min-width: 112px;
     transition: all 120ms ease;
 }
 .gm-topbar-tab-btn:hover {
-    background-color: rgba(255, 255, 255, 0.05);
+    background-color: rgba(255, 255, 255, 0.06);
+}
+.gm-topbar-tab-btn:focus {
+    outline: none;
+    border-color: #E5A93C;
+    box-shadow: 0 0 0 2px #E5A93C, 0 0 10px rgba(229, 169, 60, 0.55);
 }
 .gm-topbar-tab-btn.active {
     background-image: linear-gradient(to bottom, #8B3647 0%, #762D3C 100%);
@@ -2829,12 +2836,12 @@ button label {
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
 }
 .gm-topbar-tab-btn .tab-zh {
-    font-size: 12px;
+    font-size: 13px;
     font-weight: bold;
     color: #8B949E;
 }
 .gm-topbar-tab-btn .tab-en {
-    font-size: 9px;
+    font-size: 9.5px;
     color: #555E68;
 }
 .gm-topbar-tab-btn.active .tab-zh {
@@ -2847,10 +2854,10 @@ button label {
     background-color: #262D36;
     border: 1px solid #36414E;
     border-radius: 4px;
-    padding: 0 5px;
-    font-size: 9px;
+    padding: 1px 5px;
+    font-size: 9.5px;
     font-weight: bold;
-    color: #8B949E;
+    color: #9AA4B2;
 }
 .gm-topbar-tab-btn.active .gm-key-badge {
     background-color: rgba(255, 255, 255, 0.2);
@@ -2858,9 +2865,19 @@ button label {
     color: #FFFFFF;
 }
 button.gm-btn-top-exit {
-    padding: 4px 14px;
-    min-height: 32px;
-    border-radius: 6px;
+    padding: 6px 14px;
+    min-height: 36px;
+    border-radius: 10px;
+}
+button.gm-btn-top-exit:focus {
+    outline: none;
+    border-color: #E5A93C;
+    box-shadow: 0 0 0 2px #E5A93C, 0 0 10px rgba(229, 169, 60, 0.55);
+}
+button.gm-btn-top-exit .gm-key-badge {
+    background-color: rgba(255, 255, 255, 0.16);
+    border-color: rgba(255, 255, 255, 0.28);
+    color: #FFFFFF;
 }
 
 /* 游戏模式导航栏 */

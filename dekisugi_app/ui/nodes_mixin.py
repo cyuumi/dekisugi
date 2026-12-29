@@ -108,6 +108,7 @@ class NodesViewMixin:
             getattr(self, 'btn_nav_advanced', None),
             getattr(self, 'btn_nav_webui', None),
             getattr(self, 'btn_nav_update', None),
+            getattr(self, 'gm_btn_exit', None),
             getattr(self, 'btn_tab_groups', None),
             getattr(self, 'btn_tab_providers', None)
         ):

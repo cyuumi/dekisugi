@@ -60,6 +60,8 @@ class AdvancedViewMixin:
         return getattr(self, "base_dir", BASE_DIR)
 
     def _on_nav_advanced(self, _btn):
+        if getattr(self, "is_game_mode", False) or not getattr(self, "advanced_view", None):
+            return
         if hasattr(self, "_cancel_hide_release_timer"):
             self._cancel_hide_release_timer()
         NodeBubbleToolTip.get_instance().hide_tip()

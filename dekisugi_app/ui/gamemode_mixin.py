@@ -15,7 +15,7 @@ from dekisugi_app.common.constants import (
     _clean_subprocess_env,
 )
 from dekisugi_app.common.system_linux import get_local_ip
-from dekisugi_app.ui.gtk_compat import GLib, Gdk, Gtk, cairo
+from dekisugi_app.ui.gtk_compat import GLib, Gdk, GdkPixbuf, Gtk, cairo
 from dekisugi_app.ui.widgets import ProxyGroupHeaderCard, ProxyNodeCard, ProxyProviderCard, make_boxed_btn_image
 
 class GameModeMixin:
@@ -520,97 +520,125 @@ class GameModeMixin:
     def _build_game_mode_header(self):
         topbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
         topbar.get_style_context().add_class("gm-topbar")
-        topbar.set_valign(Gtk.Align.CENTER)
-        
-        # 1. Left: Brand & Core Status
+        topbar.set_hexpand(True)
+        topbar.set_halign(Gtk.Align.FILL)
+        topbar.set_valign(Gtk.Align.FILL)
+
+        # Left: icon + brand name
         left_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         left_box.set_valign(Gtk.Align.CENTER)
-        
-        lbl_title = Gtk.Label(label="<b>DEKISUGI</b>", use_markup=True)
+
+        self._gm_topbar_icon_img = Gtk.Image()
+        self._gm_topbar_icon_size = 0
+        self._update_gm_topbar_icon(28)
+        left_box.pack_start(self._gm_topbar_icon_img, False, False, 0)
+
+        lbl_title = Gtk.Label(label="Dekisugi")
         lbl_title.get_style_context().add_class("gm-topbar-title")
         left_box.pack_start(lbl_title, False, False, 0)
-        
-        self.lbl_gm_top_status = Gtk.Label(use_markup=True)
-        self.lbl_gm_top_status.get_style_context().add_class("gm-topbar-badge")
-        status_text = "● 已启动 Started" if self._is_core_running() else "● 已停止 Stopped"
-        status_color = "#10B981" if self._is_core_running() else "#EF4444"
-        self.lbl_gm_top_status.set_markup(f"<span foreground='{status_color}'>{status_text}</span>")
-        left_box.pack_start(self.lbl_gm_top_status, False, False, 0)
-        
+
+        self.lbl_gm_top_status = None
         topbar.pack_start(left_box, False, False, 0)
-        
-        spacer_l = Gtk.Box()
-        topbar.pack_start(spacer_l, True, True, 0)
-        
-        # 中间双标签切换（LB/RB）
+
+        # Center: two-tab pill aligned over the 50/50 split
         tab_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         tab_box.get_style_context().add_class("gm-topbar-tabs")
+        tab_box.set_homogeneous(True)
         tab_box.set_valign(Gtk.Align.CENTER)
-        
-        # Tab 1: Dashboard
-        self.btn_gm_tab_dash = Gtk.Button()
-        self.btn_gm_tab_dash.get_style_context().add_class("gm-topbar-tab-btn")
-        self.btn_gm_tab_dash.get_style_context().add_class("active")
-        
-        hbox_dash = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        lbl_lb = Gtk.Label(label="LB")
-        lbl_lb.get_style_context().add_class("gm-key-badge")
-        hbox_dash.pack_start(lbl_lb, False, False, 0)
-        
-        vbox_dash = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        lz_dash = Gtk.Label(label="控制面板"); lz_dash.get_style_context().add_class("tab-zh")
-        le_dash = Gtk.Label(label="Dashboard"); le_dash.get_style_context().add_class("tab-en")
-        vbox_dash.pack_start(lz_dash, False, False, 0)
-        vbox_dash.pack_start(le_dash, False, False, 0)
-        hbox_dash.pack_start(vbox_dash, False, False, 0)
-        
-        self.btn_gm_tab_dash.add(hbox_dash)
-        self.btn_gm_tab_dash.connect("clicked", lambda _: self._switch_gm_view("dashboard"))
-        tab_box.pack_start(self.btn_gm_tab_dash, False, False, 0)
-        
-        # Tab 2: Nodes
-        self.btn_gm_tab_nodes = Gtk.Button()
-        self.btn_gm_tab_nodes.get_style_context().add_class("gm-topbar-tab-btn")
-        
-        hbox_nodes = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        vbox_nodes = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        lz_nodes = Gtk.Label(label="节点管理"); lz_nodes.get_style_context().add_class("tab-zh")
-        le_nodes = Gtk.Label(label="Nodes"); le_nodes.get_style_context().add_class("tab-en")
-        vbox_nodes.pack_start(lz_nodes, False, False, 0)
-        vbox_nodes.pack_start(le_nodes, False, False, 0)
-        hbox_nodes.pack_start(vbox_nodes, False, False, 0)
-        
-        lbl_rb = Gtk.Label(label="RB")
-        lbl_rb.get_style_context().add_class("gm-key-badge")
-        hbox_nodes.pack_start(lbl_rb, False, False, 0)
-        
-        self.btn_gm_tab_nodes.add(hbox_nodes)
-        self.btn_gm_tab_nodes.connect("clicked", lambda _: self._switch_gm_view("nodes"))
-        tab_box.pack_start(self.btn_gm_tab_nodes, False, False, 0)
-        
+        tab_box.set_margin_start(4)
+
+        def _make_gm_tab(zh, en, key_hint, hint_on_left, callback):
+            btn = Gtk.Button()
+            btn.get_style_context().add_class("gm-topbar-tab-btn")
+            btn.set_can_focus(True)
+
+            hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            hbox.set_halign(Gtk.Align.CENTER)
+            hbox.set_valign(Gtk.Align.CENTER)
+
+            badge = Gtk.Label(label=key_hint)
+            badge.get_style_context().add_class("gm-key-badge")
+            badge.set_valign(Gtk.Align.CENTER)
+
+            vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+            vbox.set_valign(Gtk.Align.CENTER)
+            lz = Gtk.Label(label=zh)
+            lz.get_style_context().add_class("tab-zh")
+            le = Gtk.Label(label=en)
+            le.get_style_context().add_class("tab-en")
+            vbox.pack_start(lz, False, False, 0)
+            vbox.pack_start(le, False, False, 0)
+
+            if hint_on_left:
+                hbox.pack_start(badge, False, False, 0)
+                hbox.pack_start(vbox, False, False, 0)
+            else:
+                hbox.pack_start(vbox, False, False, 0)
+                hbox.pack_start(badge, False, False, 0)
+
+            btn.add(hbox)
+
+            def _set_active_state(active):
+                sc = btn.get_style_context()
+                if active:
+                    sc.add_class("active")
+                else:
+                    sc.remove_class("active")
+
+            btn.set_active_state = _set_active_state
+            btn.connect("clicked", lambda _: callback(btn))
+            return btn
+
+        self.btn_nav_panel = _make_gm_tab("面板", "Panel", "LB", True, self._on_nav_panel)
+        self.btn_nav_nodes = _make_gm_tab("节点", "Nodes", "RB", False, self._on_nav_nodes)
+        self.btn_nav_panel.set_active_state(True)
+        self.btn_gm_tab_dash = self.btn_nav_panel
+        self.btn_gm_tab_nodes = self.btn_nav_nodes
+
+        tab_box.pack_start(self.btn_nav_panel, True, True, 0)
+        tab_box.pack_start(self.btn_nav_nodes, True, True, 0)
         topbar.pack_start(tab_box, False, False, 0)
-        
-        spacer_r = Gtk.Box()
-        topbar.pack_start(spacer_r, True, True, 0)
-        
-        # 3. Right: Exit Button (with B key hint)
+
+        # Right: Exit button with B hint
         btn_top_exit = Gtk.Button()
         btn_top_exit.get_style_context().add_class("gm-btn-primary")
         btn_top_exit.get_style_context().add_class("gm-btn-top-exit")
+        btn_top_exit.set_can_focus(True)
         btn_top_exit.set_valign(Gtk.Align.CENTER)
-        
-        hbox_exit = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+
+        hbox_exit = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
+        hbox_exit.set_halign(Gtk.Align.CENTER)
+        hbox_exit.set_valign(Gtk.Align.CENTER)
+        exit_icon = make_boxed_btn_image("application-exit-symbolic", 18)
+        hbox_exit.pack_start(exit_icon, False, False, 0)
         lbl_exit_zh = Gtk.Label(label="退出面板")
         lbl_exit_zh.get_style_context().add_class("gm-btn-lbl-zh")
         lbl_b = Gtk.Label(label="B")
         lbl_b.get_style_context().add_class("gm-key-badge")
+        lbl_b.set_valign(Gtk.Align.CENTER)
         hbox_exit.pack_start(lbl_exit_zh, False, False, 0)
         hbox_exit.pack_start(lbl_b, False, False, 0)
         btn_top_exit.add(hbox_exit)
         btn_top_exit.connect("clicked", lambda _: self._on_quit_app())
+
+        self.gm_btn_exit = btn_top_exit
         topbar.pack_end(btn_top_exit, False, False, 0)
-        
+
         return topbar
+
+
+    def _update_gm_topbar_icon(self, size):
+        img = getattr(self, "_gm_topbar_icon_img", None)
+        if not img or size == getattr(self, "_gm_topbar_icon_size", 0):
+            return
+        try:
+            icon_path = os.path.join(BASE_DIR, "dekisugi.png")
+            if os.path.isfile(icon_path):
+                pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(icon_path, size, size, True)
+                img.set_from_pixbuf(pb)
+                self._gm_topbar_icon_size = size
+        except Exception:
+            pass
 
 
     def _switch_gm_view(self, target_view):
@@ -621,15 +649,20 @@ class GameModeMixin:
 
 
     def _build_game_mode_ui(self):
-        """构建游戏模式极简 UI (横向布局)"""
-        root = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=20)
+        """构建游戏模式极简 UI (顶栏双标签 + 对称双列)"""
+        root = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=18)
+        root.set_homogeneous(True)
         root.set_valign(Gtk.Align.FILL)
         root.set_halign(Gtk.Align.FILL)
         root.set_hexpand(True)
         root.set_vexpand(True)
-        
+
         left_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        right_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        left_col.set_hexpand(True)
+        left_col.set_vexpand(True)
+        right_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        right_col.set_hexpand(True)
+        right_col.set_vexpand(True)
         
         # 按屏幕尺寸计算缩放系数
         self._gm_last_w = 0
@@ -657,32 +690,34 @@ class GameModeMixin:
                 
                 margin_h = max(14, int(20 * scale))
                 margin_v = max(12, int(16 * scale))
+                top_gap = max(10, int(14 * scale))
                 gap = max(14, int(18 * scale))
-                
+
                 if hasattr(self, 'root_hbox'):
                     self.root_hbox.set_margin_start(margin_h)
                     self.root_hbox.set_margin_end(margin_h)
                     self.root_hbox.set_margin_top(margin_v)
                     self.root_hbox.set_margin_bottom(margin_v)
-                    self.root_hbox.set_spacing(gap)
-                
-                nav_w = max(56, int(64 * scale))
-                if hasattr(self, 'nav_rail'):
+                    self.root_hbox.set_spacing(top_gap)
+
+                if getattr(self, 'nav_rail', None):
+                    nav_w = max(56, int(64 * scale))
                     self.nav_rail.set_size_request(nav_w, -1)
-                
-                avail_w = max(600, w - 2 * margin_h - nav_w - gap)
-                left_w = int((avail_w - gap) * 0.46)
-                right_w = (avail_w - gap) - left_w
+
+                avail_w = max(600, w - 2 * margin_h)
+                left_w = max(320, (avail_w - gap) // 2)
                 self._gm_left_w = left_w
-                
+
                 left_col.set_hexpand(True)
+                left_col.set_vexpand(True)
                 right_col.set_hexpand(True)
                 right_col.set_vexpand(True)
-                
+
                 root.set_spacing(gap)
-                left_col.set_spacing(max(8, int(12 * scale)))
-                right_col.set_spacing(max(8, int(10 * scale)))
-                
+                col_gap = max(10, int(12 * scale))
+                left_col.set_spacing(col_gap)
+                right_col.set_spacing(col_gap)
+
                 if hasattr(self, 'home_view'):
                     self.home_view.set_size_request(-1, -1)
                     self.home_view.set_hexpand(True)
@@ -691,10 +726,8 @@ class GameModeMixin:
                     self.nodes_view.set_size_request(-1, -1)
                     self.nodes_view.set_hexpand(True)
                     self.nodes_view.set_vexpand(True)
-                
-                for btn in [getattr(self, 'btn_nav_panel', None), getattr(self, 'btn_nav_nodes', None), getattr(self, 'btn_nav_advanced', None), getattr(self, 'btn_nav_webui', None), getattr(self, 'btn_nav_update', None)]:
-                    if btn and hasattr(btn, 'update_scale'):
-                        btn.update_scale(scale)
+
+                self._update_gm_topbar_icon(max(22, int(28 * scale)))
                 
                 # 缩放 CSS 与焦点样式
                 dynamic_css = f"""
@@ -742,8 +775,8 @@ class GameModeMixin:
                     font-size: {int(12 * scale)}px;
                 }}
                 .gm-btn, .gm-btn-primary, .gm-btn-success, .gm-btn-warning, .gm-btn-danger {{
-                    min-height: {int(38 * scale)}px;
-                    padding: {int(6 * scale)}px {int(12 * scale)}px;
+                    min-height: {int(48 * scale)}px;
+                    padding: {int(8 * scale)}px {int(14 * scale)}px;
                 }}
                 .gm-btn .gm-btn-lbl-zh,
                 .gm-btn-primary .gm-btn-lbl-zh,
@@ -840,6 +873,49 @@ class GameModeMixin:
                     border-radius: {int(13 * scale)}px;
                     min-width: {int(22 * scale)}px;
                     min-height: {int(22 * scale)}px;
+                }}
+                .gm-topbar {{
+                    border-radius: {int(14 * scale)}px;
+                    padding: {int(8 * scale)}px {int(18 * scale)}px;
+                    min-height: {int(54 * scale)}px;
+                }}
+                .gm-topbar-title {{
+                    font-size: {int(16 * scale)}px;
+                }}
+                .gm-topbar-tabs {{
+                    border-radius: {int(18 * scale)}px;
+                    padding: {int(3 * scale)}px;
+                }}
+                .gm-topbar-tab-btn {{
+                    border-radius: {int(15 * scale)}px;
+                    padding: {int(4 * scale)}px {int(20 * scale)}px;
+                    min-height: {int(36 * scale)}px;
+                    min-width: {int(112 * scale)}px;
+                }}
+                .gm-topbar-tab-btn:focus,
+                button.gm-btn-top-exit:focus {{
+                    outline: none;
+                    border-color: #E5A93C;
+                    box-shadow: 0 0 0 2px #E5A93C, 0 0 10px rgba(229, 169, 60, 0.55);
+                }}
+                .gm-topbar-tab-btn .tab-zh {{
+                    font-size: {int(13 * scale)}px;
+                }}
+                .gm-topbar-tab-btn .tab-en {{
+                    font-size: {int(9.5 * scale)}px;
+                }}
+                .gm-key-badge {{
+                    font-size: {int(9.5 * scale)}px;
+                    padding: {int(1 * scale)}px {int(5 * scale)}px;
+                    border-radius: {int(4 * scale)}px;
+                }}
+                button.gm-btn-top-exit {{
+                    min-height: {int(36 * scale)}px;
+                    padding: {int(6 * scale)}px {int(14 * scale)}px;
+                    border-radius: {int(10 * scale)}px;
+                }}
+                button.gm-btn-top-exit .gm-btn-lbl-zh {{
+                    font-size: {int(13 * scale)}px;
                 }}
                 .nav-rail-box {{
                     border-radius: {int(14 * scale)}px;
@@ -1019,27 +1095,29 @@ class GameModeMixin:
 
         # 2. 手机扫码配置
         ip = get_local_ip()
-        url = f"http://{ip}:{WEB_PORT}"
-        
+        token = getattr(self, "_web_token", "")
+        display_url = f"http://{ip}:{WEB_PORT}"
+        qr_url = f"{display_url}/?t={token}" if token else display_url
+
         qr_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         qr_box.get_style_context().add_class("gm-card")
-        
+
         lbl_title = Gtk.Label(label="手机与设备在同局域网扫码访问：\n<span size='smaller' alpha='50000'>Access via phone on same LAN:</span>", xalign=0, use_markup=True)
         lbl_title.get_style_context().add_class("gm-row-title")
         lbl_title.set_xalign(0)
         qr_box.pack_start(lbl_title, False, False, 0)
-        
-        lbl_url = Gtk.Label(label=url)
+
+        lbl_url = Gtk.Label(label=display_url)
         lbl_url.get_style_context().add_class("gm-row-title")
         lbl_url.set_xalign(0)
         lbl_url.override_color(Gtk.StateFlags.NORMAL, Gdk.RGBA(0.48, 0.65, 0.85, 1.0))
         qr_box.pack_start(lbl_url, False, False, 0)
-        
+
         img = Gtk.Image()
         img.set_halign(Gtk.Align.CENTER)
         img.set_valign(Gtk.Align.CENTER)
         qr_box.pack_start(img, True, True, 2)
-        
+
         self._gm_qr_img = img
 
         def _render_qr_pixbuf(target_size):
@@ -1049,7 +1127,7 @@ class GameModeMixin:
                 if base_dir not in sys.path:
                     sys.path.insert(0, base_dir)
                 import qrcodegen
-                qr = qrcodegen.QrCode.encode_text(url, qrcodegen.QrCode.Ecc.MEDIUM)
+                qr = qrcodegen.QrCode.encode_text(qr_url, qrcodegen.QrCode.Ecc.MEDIUM)
                 qr_size = qr.get_size()
                 border = 3
                 total_modules = qr_size + border * 2
@@ -1075,7 +1153,7 @@ class GameModeMixin:
             try:
                 scale = scale_or_h if scale_or_h <= 10.0 else (scale_or_h / 800.0)
                 left_w = getattr(self, '_gm_left_w', 380)
-                target_size = min(int(260 * scale), int(left_w * 0.72))
+                target_size = min(int(280 * scale), int(left_w * 0.62))
                 pixbuf = _render_qr_pixbuf(target_size)
                 if pixbuf:
                     self._gm_qr_img.set_from_pixbuf(pixbuf)
@@ -1152,58 +1230,55 @@ class GameModeMixin:
         self.gm_btn_mode_nat.connect("clicked", lambda _: self._set_run_mode("native"))
         seg_box.pack_start(self.gm_btn_mode_nat, True, True, 0)
 
-        mode_card.pack_start(seg_box, True, True, 0)
+        mode_card.pack_start(seg_box, True, False, 0)
         mode_card.set_hexpand(True)
         mode_card.set_halign(Gtk.Align.FILL)
         right_col.pack_start(mode_card, False, False, 0)
-        
+
+        # Match top row height (Status card | Mode card) across both columns.
+        self._gm_top_cards_group = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.VERTICAL)
+        self._gm_top_cards_group.add_widget(gm_status_card)
+        self._gm_top_cards_group.add_widget(mode_card)
+
         # TUN 模式
         tun_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
         tun_box.get_style_context().add_class("gm-card")
         tun_box.set_hexpand(True)
         tun_box.set_halign(Gtk.Align.FILL)
-        
+
         tun_hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        tun_hbox.set_valign(Gtk.Align.CENTER)
         tun_lbl = Gtk.Label(label=_T("TUN模式"), xalign=0, use_markup=True)
         tun_lbl.get_style_context().add_class("gm-row-title")
         tun_hbox.pack_start(tun_lbl, True, True, 0)
-        
+
         self.gm_tun_switch = Gtk.Switch()
         self.gm_tun_switch.set_active(self.settings.get("TunMode", False))
         self.gm_tun_switch.set_valign(Gtk.Align.CENTER)
         self.gm_tun_switch.get_style_context().add_class("gm-tun-switch")
         self.gm_tun_switch._card = tun_box
         self.gm_tun_switch._lbl = tun_lbl
-        tun_ready = self._is_tun_ready()
         self.gm_tun_switch.set_sensitive(True)
         tun_box.set_sensitive(True)
         self.gm_tun_switch.connect("notify::active", self._gm_on_tun_switch)
         tun_hbox.pack_end(self.gm_tun_switch, False, False, 0)
-        tun_box.pack_start(tun_hbox, False, False, 0)
+        tun_box.pack_start(tun_hbox, True, True, 0)
 
-        if not tun_ready:
-            tun_hint = Gtk.Label(
-                label="* 需先在桌面模式开启一次 TUN 完成授权 / Authorize once in Desktop Mode",
-                xalign=0,
-                use_markup=True,
-            )
-            tun_hint.override_color(Gtk.StateFlags.NORMAL, Gdk.RGBA(0.9, 0.2, 0.2, 1))
-            tun_box.pack_start(tun_hint, False, False, 0)
-        
         _bind_card_toggle(tun_box, self.gm_tun_switch)
-        right_col.pack_start(tun_box, False, False, 0)
-        
+        right_col.pack_start(tun_box, True, True, 0)
+
         # 门户检测
         portal_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
         portal_box.get_style_context().add_class("gm-card")
         portal_box.set_hexpand(True)
         portal_box.set_halign(Gtk.Align.FILL)
-        
+
         portal_hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        portal_hbox.set_valign(Gtk.Align.CENTER)
         portal_lbl = Gtk.Label(label=_T("禁用门户检测"), xalign=0, use_markup=True)
         portal_lbl.get_style_context().add_class("gm-row-title")
         portal_hbox.pack_start(portal_lbl, True, True, 0)
-        
+
         self.gm_portal_switch = Gtk.Switch()
         if self._is_portal_disabled():
             self.gm_portal_switch.set_active(True)
@@ -1216,27 +1291,28 @@ class GameModeMixin:
         portal_box.set_sensitive(nm_ready)
         self.gm_portal_switch.connect("notify::active", self._on_portal_switch_toggled)
         portal_hbox.pack_end(self.gm_portal_switch, False, False, 0)
-        portal_box.pack_start(portal_hbox, False, False, 0)
-        
+        portal_box.pack_start(portal_hbox, True, True, 0)
+
         if not nm_ready:
             portal_hint = Gtk.Label(label="* Root privilege not available in GameMode. Configure in Desktop Mode", xalign=0, use_markup=True)
             portal_hint.override_color(Gtk.StateFlags.NORMAL, Gdk.RGBA(0.9, 0.2, 0.2, 1))
             portal_box.pack_start(portal_hint, False, False, 0)
-        
+
         _bind_card_toggle(portal_box, self.gm_portal_switch)
-        right_col.pack_start(portal_box, False, False, 0)
-        
+        right_col.pack_start(portal_box, True, True, 0)
+
         # 开机自启
         auto_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
         auto_box.get_style_context().add_class("gm-card")
         auto_box.set_hexpand(True)
         auto_box.set_halign(Gtk.Align.FILL)
-        
+
         auto_hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        auto_hbox.set_valign(Gtk.Align.CENTER)
         auto_lbl = Gtk.Label(label=_T("开机自启"), xalign=0, use_markup=True)
         auto_lbl.get_style_context().add_class("gm-row-title")
         auto_hbox.pack_start(auto_lbl, True, True, 0)
-        
+
         self.gm_autostart_switch = Gtk.Switch()
         if self._is_autostart_enabled():
             self.gm_autostart_switch.set_active(True)
@@ -1246,20 +1322,21 @@ class GameModeMixin:
         self.gm_autostart_switch._lbl = auto_lbl
         self.gm_autostart_switch.connect("notify::active", self._on_autostart_switch_toggled)
         auto_hbox.pack_end(self.gm_autostart_switch, False, False, 0)
-        auto_box.pack_start(auto_hbox, False, False, 0)
-        
+        auto_box.pack_start(auto_hbox, True, True, 0)
+
         _bind_card_toggle(auto_box, self.gm_autostart_switch)
-        right_col.pack_start(auto_box, False, False, 0)
-        
+        right_col.pack_start(auto_box, True, True, 0)
+
         # 服务启停
         ctrl_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         ctrl_box.get_style_context().add_class("gm-card")
         ctrl_box.set_hexpand(True)
         ctrl_box.set_halign(Gtk.Align.FILL)
-        
+
         is_running = self._is_core_running()
         srv_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         srv_box.set_hexpand(True)
+        srv_box.set_valign(Gtk.Align.CENTER)
         self.gm_srv_box = srv_box
         self.gm_btn_start = self._gm_make_two_line_btn("启动服务", "Start Service", "gm-btn-success", self._on_start_engine, "media-playback-start-symbolic", icon_size=24)
         self.gm_btn_restart = self._gm_make_two_line_btn("重启服务", "Restart Service", "gm-btn-warning", self._on_restart_engine, "view-refresh-symbolic", icon_size=24)
@@ -1286,23 +1363,16 @@ class GameModeMixin:
             self.gm_btn_stop.set_no_show_all(True)
             self.gm_btn_stop.hide()
             self.gm_btn_stop.set_sensitive(False)
-        ctrl_box.pack_start(srv_box, True, True, 0)
-        
-        right_col.pack_start(ctrl_box, False, False, 0)
-        
+        ctrl_box.pack_start(srv_box, True, False, 0)
+
+        right_col.pack_start(ctrl_box, True, True, 0)
+
         # 统一游戏模式下 3 个拨杆开关的尺寸
         self.gm_switches_group = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.BOTH)
         self.gm_switches_group.add_widget(self.gm_tun_switch)
         self.gm_switches_group.add_widget(self.gm_portal_switch)
         self.gm_switches_group.add_widget(self.gm_autostart_switch)
-        
-        # 退出面板
-        btn_exit = self._gm_make_two_line_btn("退出面板", "Close Panel", "gm-btn-primary gm-btn-exit", lambda x: self._on_quit_app(), "application-exit-symbolic", icon_size=28)
-        btn_exit.set_hexpand(True)
-        btn_exit.set_halign(Gtk.Align.FILL)
-        self.gm_btn_exit = btn_exit
-        right_col.pack_start(btn_exit, False, False, 0)
-        
+
         return root
 
 
@@ -1329,16 +1399,17 @@ class GameModeMixin:
 
 
     def _navigate_panel_view(self, cur, direction):
-        """主面板 (Dashboard) 手柄/键盘严格屏幕几何与层级导航"""
-        sidebar = [
-            getattr(self, 'btn_nav_panel', None),
-            getattr(self, 'btn_nav_nodes', None),
-            getattr(self, 'btn_nav_advanced', None),
-            getattr(self, 'btn_nav_webui', None),
-            getattr(self, 'btn_nav_update', None)
+        """主面板 (Dashboard) 手柄/键盘顶栏与右列层级导航"""
+        r_exit = getattr(self, 'gm_btn_exit', None)
+        top_nav = [
+            b for b in (
+                getattr(self, 'btn_nav_panel', None),
+                getattr(self, 'btn_nav_nodes', None),
+                r_exit,
+            )
+            if b and b.get_visible() and b.get_sensitive()
         ]
-        sidebar = [b for b in sidebar if b and b.get_visible() and b.get_sensitive()]
-        
+
         r_modes = [getattr(self, 'gm_btn_mode_enh', None), getattr(self, 'gm_btn_mode_nat', None)]
         r_tun = getattr(self, 'gm_tun_switch', None)
         r_portal = getattr(self, 'gm_portal_switch', None)
@@ -1351,92 +1422,62 @@ class GameModeMixin:
             )
             if b and b.get_visible() and b.get_sensitive()
         ]
-        r_exit = getattr(self, 'gm_btn_exit', None)
-        
-        # 1. 无焦点时默认聚焦增强模式
-        if not cur:
-            return r_modes[0] or (sidebar[0] if sidebar else None)
-            
-        # 2. 焦点在侧边栏 (Sidebar)
-        if cur in sidebar:
-            s_idx = sidebar.index(cur)
-            if direction == 'down':
-                if s_idx < len(sidebar) - 1:
-                    return sidebar[s_idx + 1]
-                return cur
-            elif direction == 'up':
-                if s_idx > 0:
-                    return sidebar[s_idx - 1]
-                return cur
-            elif direction == 'left':
-                return cur
-            elif direction == 'right':
-                if cur == getattr(self, 'btn_nav_panel', None):
-                    return r_modes[0] # 右键是增强模式
-                elif cur == getattr(self, 'btn_nav_nodes', None):
-                    if r_tun and r_tun.get_sensitive():
-                        return r_tun
-                    return r_modes[0]
-                elif cur == getattr(self, 'btn_nav_advanced', None):
-                    if r_tun and r_tun.get_sensitive():
-                        return r_tun
-                    return r_modes[0]
-                elif cur == getattr(self, 'btn_nav_webui', None):
-                    if r_portal and r_portal.get_sensitive():
-                        return r_portal
-                    return r_autostart or r_modes[0]
-                elif cur == getattr(self, 'btn_nav_update', None):
-                    return r_services[0] if r_services else (r_exit if r_exit and r_exit.get_visible() else r_autostart)
-                return r_modes[0]
 
-        # 3. 焦点在 增强模式 / 原生模式 (Row 0)
-        if cur in r_modes:
-            m_idx = r_modes.index(cur)
+        if not cur:
+            return r_modes[0] or (top_nav[0] if top_nav else None)
+
+        if cur in top_nav:
+            idx = top_nav.index(cur)
             if direction == 'left':
-                if m_idx > 0:
-                    return r_modes[m_idx - 1] # 原生模式左键是增强模式
-                return sidebar[0] if sidebar else cur # 增强模式左键是侧边栏面板
+                return top_nav[idx - 1] if idx > 0 else cur
             elif direction == 'right':
-                if m_idx < len(r_modes) - 1:
-                    return r_modes[m_idx + 1] # 增强模式右键是原生模式
-                return cur # 再右键就没有了 (停留)
+                return top_nav[idx + 1] if idx < len(top_nav) - 1 else cur
             elif direction == 'up':
                 return cur
             elif direction == 'down':
-                # 增强/原生模式下键是 TUN 模式（若 TUN 禁用则跳到门户检测）
+                if cur == r_exit and r_modes:
+                    return r_modes[-1]
+                return r_modes[0] if r_modes else cur
+
+        if cur in r_modes:
+            m_idx = r_modes.index(cur)
+            if direction == 'left':
+                return r_modes[m_idx - 1] if m_idx > 0 else cur
+            elif direction == 'right':
+                return r_modes[m_idx + 1] if m_idx < len(r_modes) - 1 else cur
+            elif direction == 'up':
+                if m_idx > 0 and getattr(self, 'btn_nav_nodes', None) in top_nav:
+                    return self.btn_nav_nodes
+                if getattr(self, 'btn_nav_panel', None) in top_nav:
+                    return self.btn_nav_panel
+                return top_nav[0] if top_nav else cur
+            elif direction == 'down':
                 if r_tun and r_tun.get_sensitive():
                     return r_tun
                 if r_portal and r_portal.get_sensitive():
                     return r_portal
-                return r_autostart or cur
+                return r_autostart or (r_services[0] if r_services else cur)
 
-        # 4. 焦点在 TUN 模式开关 (Row 1)
         if cur == r_tun:
             if direction == 'up':
-                return r_modes[0] # 上键是增强模式
+                return r_modes[0]
             elif direction == 'down':
                 if r_portal and r_portal.get_sensitive():
                     return r_portal
-                return r_autostart or cur
-            elif direction == 'left':
-                return sidebar[0] if sidebar else cur # 返回侧边栏面板
-            elif direction == 'right':
-                return cur # 再右键没有了
+                return r_autostart or (r_services[0] if r_services else cur)
+            elif direction in ('left', 'right'):
+                return cur
 
-        # 5. 焦点在 禁用门户检测开关 (Row 2)
         if cur == r_portal:
             if direction == 'up':
                 if r_tun and r_tun.get_sensitive():
                     return r_tun
                 return r_modes[0]
             elif direction == 'down':
-                return r_autostart or (r_services[0] if r_services else (r_exit if r_exit and r_exit.get_visible() else cur))
-            elif direction == 'left':
-                return sidebar[0] if sidebar else cur # 返回侧边栏面板
-            elif direction == 'right':
+                return r_autostart or (r_services[0] if r_services else cur)
+            elif direction in ('left', 'right'):
                 return cur
 
-        # 6. 焦点在 开机自启开关 (Row 3)
         if cur == r_autostart:
             if direction == 'up':
                 if r_portal and r_portal.get_sensitive():
@@ -1445,52 +1486,35 @@ class GameModeMixin:
                     return r_tun
                 return r_modes[0]
             elif direction == 'down':
-                return r_services[0] if r_services else (r_exit if r_exit and r_exit.get_visible() else cur)
-            elif direction == 'left':
-                return sidebar[0] if sidebar else cur # 返回侧边栏面板
-            elif direction == 'right':
+                return r_services[0] if r_services else cur
+            elif direction in ('left', 'right'):
                 return cur
 
-        # 7. 焦点在 服务控制按钮组 (Row 4)
         if cur in r_services:
             s_idx = r_services.index(cur)
             if direction == 'left':
-                if s_idx > 0:
-                    return r_services[s_idx - 1]
-                return sidebar[0] if sidebar else cur # 最左侧按钮点左返回侧边栏面板
+                return r_services[s_idx - 1] if s_idx > 0 else cur
             elif direction == 'right':
-                if s_idx < len(r_services) - 1:
-                    return r_services[s_idx + 1]
-                return cur
+                return r_services[s_idx + 1] if s_idx < len(r_services) - 1 else cur
             elif direction == 'up':
                 return r_autostart or (r_portal if r_portal and r_portal.get_sensitive() else r_modes[0])
             elif direction == 'down':
-                if r_exit and r_exit.get_visible():
-                    return r_exit
-                return cur
-
-        # 8. 焦点在 退出按钮
-        if cur == r_exit:
-            if direction == 'up':
-                return r_services[0] if r_services else (r_autostart or cur)
-            elif direction == 'left':
-                return sidebar[0] if sidebar else cur # 返回侧边栏面板
-            elif direction in ('right', 'down'):
                 return cur
 
         return None
 
 
     def _navigate_nodes_view(self, cur, direction):
-        """节点管理页 (Nodes) 手柄/键盘严格屏幕几何与层级导航"""
-        sidebar = [
-            getattr(self, 'btn_nav_panel', None),
-            getattr(self, 'btn_nav_nodes', None),
-            getattr(self, 'btn_nav_advanced', None),
-            getattr(self, 'btn_nav_webui', None),
-            getattr(self, 'btn_nav_update', None)
+        """节点管理页 (Nodes) 手柄/键盘顶栏与双列层级导航"""
+        r_exit = getattr(self, 'gm_btn_exit', None)
+        top_nav = [
+            b for b in (
+                getattr(self, 'btn_nav_panel', None),
+                getattr(self, 'btn_nav_nodes', None),
+                r_exit,
+            )
+            if b and b.get_visible() and b.get_sensitive()
         ]
-        sidebar = [b for b in sidebar if b and b.get_visible() and b.get_sensitive()]
 
         # 顶部栏元素：[ 代理组, (代理集合), 直连, 规则, 全局 ]
         top_bar_items = []
@@ -1526,47 +1550,37 @@ class GameModeMixin:
             for card in getattr(self, '_node_cards', {}).values():
                 if card.get_visible() and getattr(card, 'is_active', False):
                     return card
-            return top_bar_items[0] if top_bar_items else (sidebar[1] if len(sidebar) > 1 else None)
+            return top_bar_items[0] if top_bar_items else (top_nav[0] if top_nav else None)
 
-        # 2. 焦点在侧边栏 (Sidebar)
-        if cur in sidebar:
-            s_idx = sidebar.index(cur)
-            if direction == 'down':
-                if s_idx < len(sidebar) - 1:
-                    return sidebar[s_idx + 1]
-                return cur
-            elif direction == 'up':
-                if s_idx > 0:
-                    return sidebar[s_idx - 1]
-                return cur
-            elif direction == 'left':
-                return cur
+        # 2. 焦点在顶栏导航 ([面板, 节点, 退出])
+        if cur in top_nav:
+            idx = top_nav.index(cur)
+            if direction == 'left':
+                return top_nav[idx - 1] if idx > 0 else cur
             elif direction == 'right':
-                if is_prov_tab:
-                    if left_g: return left_g[0].btn_header
-                    return getattr(self, 'btn_tab_providers', top_bar_items[0] if top_bar_items else cur)
-                # 从侧边栏右跳入：优先聚焦当前活跃节点；若无则聚焦当前展开的组或顶部Tab
-                for card in getattr(self, '_node_cards', {}).values():
-                    if card.get_visible() and getattr(card, 'is_active', False):
-                        return card
-                if left_g:
-                    return left_g[0].btn_header
-                return top_bar_items[0] if top_bar_items else cur
+                return top_nav[idx + 1] if idx < len(top_nav) - 1 else cur
+            elif direction == 'up':
+                return cur
+            elif direction == 'down':
+                if cur == r_exit and top_bar_items:
+                    return top_bar_items[-1]
+                if top_bar_items:
+                    return top_bar_items[0]
+                return left_g[0].btn_header if left_g else cur
 
-        # 3. 焦点在顶部栏 (代理组, 代理集合, 直连, 规则, 全局)
+        # 3. 焦点在节点页二级顶栏 (代理组, 代理集合, 直连, 规则, 全局)
         if cur in top_bar_items:
             tb_idx = top_bar_items.index(cur)
             if direction == 'left':
-                if tb_idx > 0:
-                    return top_bar_items[tb_idx - 1]
-                # 最左侧点左，返回侧边栏节点按钮
-                return getattr(self, 'btn_nav_nodes', sidebar[1] if len(sidebar) > 1 else sidebar[0])
+                return top_bar_items[tb_idx - 1] if tb_idx > 0 else cur
             elif direction == 'right':
-                if tb_idx < len(top_bar_items) - 1:
-                    return top_bar_items[tb_idx + 1]
-                return cur # 全局按钮再按右没有了 (停留)
+                return top_bar_items[tb_idx + 1] if tb_idx < len(top_bar_items) - 1 else cur
             elif direction == 'up':
-                return cur # 顶部停留
+                if tb_idx >= len(top_bar_items) - 1 and r_exit in top_nav:
+                    return r_exit
+                if getattr(self, 'btn_nav_nodes', None) in top_nav:
+                    return self.btn_nav_nodes
+                return top_nav[0] if top_nav else cur
             elif direction == 'down':
                 if is_prov_tab:
                     if left_g: return left_g[0].btn_header
@@ -1599,9 +1613,8 @@ class GameModeMixin:
                 if direction == 'left':
                     if h_idx > 0:
                         return h_btns[h_idx - 1] # 水平向左轮转微型按钮
-                    # 组头点左：如果在左列，返回侧边栏节点；如果在右列，跨列跳到左列对应组的展开按钮
                     if in_left:
-                        return getattr(self, 'btn_nav_nodes', sidebar[1] if len(sidebar) > 1 else sidebar[0])
+                        return cur
                     else:
                         if g_idx < len(other_col_list):
                             return getattr(other_col_list[g_idx], 'btn_toggle', other_col_list[g_idx].btn_header)
@@ -1696,9 +1709,8 @@ class GameModeMixin:
                     target_card = grid_map.get((row, col - 1))
                     if target_card:
                         return target_card
-                # 最左列卡片点左：如果位于左列，返回侧边栏节点；若位于右列，跨列跳到左列对应组
                 if in_left:
-                    return getattr(self, 'btn_nav_nodes', sidebar[1] if len(sidebar) > 1 else sidebar[0])
+                    return cur
                 else:
                     if g_idx < len(left_g):
                         return left_g[g_idx].btn_header
