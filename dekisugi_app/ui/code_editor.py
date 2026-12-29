@@ -535,7 +535,7 @@ class YamlEditorDialog(Gtk.Dialog):
             modal=True,
             destroy_with_parent=True,
         )
-        attach_dialog_to_parent(self, parent, resizable=True, show_minimize=True, show_maximize=True)
+        attach_dialog_to_parent(self, parent, resizable=True, show_minimize=False, show_maximize=True)
         self.set_default_size(680, 480)
         self.set_size_request(560, 380)
         self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)

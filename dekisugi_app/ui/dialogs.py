@@ -37,7 +37,7 @@ class CodeEditorDialog(Gtk.Dialog):
             self.set_position(Gtk.WindowPosition.CENTER)
         self.set_modal(True)
         
-        self.hb = build_dekisugi_titlebar(self, title, show_minimize=True, show_maximize=True, show_close=True)
+        self.hb = build_dekisugi_titlebar(self, title, show_minimize=False, show_maximize=True, show_close=True)
         
         self.set_default_size(600, 500)
         self.set_border_width(4)

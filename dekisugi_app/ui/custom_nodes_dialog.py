@@ -308,9 +308,8 @@ class CustomNodesDialog(Gtk.Dialog):
             modal=True,
             destroy_with_parent=True,
         )
-        attach_dialog_to_parent(self, parent, resizable=True, show_minimize=False, show_maximize=True)
+        attach_dialog_to_parent(self, parent, resizable=False, show_minimize=False, show_maximize=False)
         self.set_default_size(790, 545)
-        self.set_size_request(700, 480)
         self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
         self.get_style_context().add_class("morandi-dialog")
 
@@ -324,6 +323,7 @@ class CustomNodesDialog(Gtk.Dialog):
         self._entries = parse_nodes_yaml_file(raw_nodes)
 
         content = self.get_content_area()
+        content.set_size_request(790, 515)
         content.set_border_width(0)
         content.set_spacing(0)
 
