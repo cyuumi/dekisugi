@@ -36,7 +36,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Verify repository hygiene and leak-free configs
         run: python3 .github/scripts/package_release.py --check-only
