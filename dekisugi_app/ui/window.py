@@ -39,10 +39,17 @@ from dekisugi_app.common.theme import (
 )
 from dekisugi_app.core.clash_api import ClashApiClient
 from dekisugi_app.core.compat import build_core_incompatible_dialog_message, check_core_cpu_compatibility
-from dekisugi_app.core.lifecycle import download_and_wash_config, graceful_stop_core, start_daemon_global, stop_daemon_global
+from dekisugi_app.core.lifecycle import (
+    cleanup_proxy_if_core_stopped,
+    download_and_wash_config,
+    graceful_stop_core,
+    heal_after_system_resume,
+    start_daemon_global,
+    stop_daemon_global,
+)
 from dekisugi_app.core.update_service import UpdateService
 from dekisugi_app.core.web_server import start_web_server
-from dekisugi_app.core.yaml_config import load_settings_global
+from dekisugi_app.core.yaml_config import get_active_yaml_path, load_settings_global
 from dekisugi_app.steam.gamepad import GamepadController
 from dekisugi_app.ui.advanced_mixin import AdvancedViewMixin
 from dekisugi_app.ui.dashboard_mixin import DashboardMixin
@@ -52,6 +59,7 @@ from dekisugi_app.ui.gtk_compat import (
     GLib,
     Gdk,
     GdkPixbuf,
+    Gio,
     Gtk,
     HAS_APPINDICATOR,
     appindicator,
@@ -131,10 +139,15 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
 
         # 隐藏而非退出，并在失焦/移动/最小化/隐藏时强力收敛悬浮气泡
         self._last_win_geom = None
+        self._win_is_visible = bool(not minimized or self.is_game_mode)
+        self._monitor_wakeup = threading.Event()
+        self._dbus_subs = []
+        self._resume_heal_timer_id = None
         self.connect("delete-event", self._on_delete_event)
         self.connect("key-press-event", self._on_gm_key_press)
         self.connect("focus-out-event", lambda *_: NodeBubbleToolTip.get_instance().hide_tip() or False)
-        self.connect("unmap-event", lambda *_: NodeBubbleToolTip.get_instance().hide_tip() or False)
+        self.connect("map-event", self._on_win_map_event)
+        self.connect("unmap-event", self._on_win_unmap_event)
         self.connect("window-state-event", self._on_window_state_event)
         self.connect("configure-event", self._on_win_configure)
 
@@ -173,6 +186,7 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
         self._user_stopping_or_restarting = False
         self._last_core_running = False
         self._config_debounce_id = None
+        self._setup_system_event_monitors()
 
         # 初始化设置
         self.settings = self._load_settings()
@@ -488,11 +502,126 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
         return False
 
 
+    def _wake_core_monitor(self):
+        ev = getattr(self, "_monitor_wakeup", None)
+        if ev is not None:
+            ev.set()
+
+
+    def _on_win_map_event(self, *_args):
+        self._win_is_visible = True
+        self._wake_core_monitor()
+        def _bg_metrics():
+            try:
+                self._schedule_live_metrics_refresh(self._is_core_running())
+            except Exception:
+                pass
+        threading.Thread(target=_bg_metrics, daemon=True).start()
+        return False
+
+
+    def _on_win_unmap_event(self, *_args):
+        self._win_is_visible = False
+        NodeBubbleToolTip.get_instance().hide_tip()
+        return False
+
+
+    def _setup_system_event_monitors(self):
+        """Subscribe to login1 PrepareForSleep (resume heal) and systemd core unit PropertiesChanged."""
+        def _on_prepare_for_sleep(_conn, _sender, _path, _iface, _signal, params, _user_data=None):
+            try:
+                unpacked = params.unpack()
+                if not unpacked or unpacked[0] is not False:
+                    return
+                if getattr(self, "_resume_heal_timer_id", None):
+                    try:
+                        GLib.source_remove(self._resume_heal_timer_id)
+                    except Exception:
+                        pass
+                    self._resume_heal_timer_id = None
+
+                def _fire_resume_heal():
+                    self._resume_heal_timer_id = None
+                    def _worker():
+                        try:
+                            res = heal_after_system_resume(
+                                base_dir=self.base_dir,
+                                reload_fn=lambda: self._sync_clash_hot_reload(
+                                    get_active_yaml_path(self.base_dir), timeout=15
+                                ),
+                            )
+                            if res.get("reloaded"):
+                                GLib.idle_add(lambda: self._toast("🔄 TUN restored after resume"))
+                        except Exception as ex:
+                            log_app_error("PrepareForSleep.heal", ex)
+                        finally:
+                            self._wake_core_monitor()
+                    threading.Thread(target=_worker, daemon=True, name="ResumeHeal").start()
+                    return False
+
+                self._resume_heal_timer_id = GLib.timeout_add(1800, _fire_resume_heal)
+            except Exception as ex:
+                log_app_error("PrepareForSleep.handler", ex)
+
+        def _on_unit_props_changed(*_args):
+            self._wake_core_monitor()
+
+        try:
+            sys_bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+            sub_id = sys_bus.signal_subscribe(
+                "org.freedesktop.login1",
+                "org.freedesktop.login1.Manager",
+                "PrepareForSleep",
+                "/org/freedesktop/login1",
+                None,
+                Gio.DBusSignalFlags.NONE,
+                _on_prepare_for_sleep,
+                None,
+            )
+            self._dbus_subs.append((sys_bus, sub_id))
+        except Exception as ex:
+            log_app_error("setup_dbus.login1", ex)
+
+        try:
+            sess_bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            sub_id = sess_bus.signal_subscribe(
+                "org.freedesktop.systemd1",
+                "org.freedesktop.DBus.Properties",
+                "PropertiesChanged",
+                "/org/freedesktop/systemd1/unit/dekisugi_2dcore_2eservice",
+                None,
+                Gio.DBusSignalFlags.NONE,
+                _on_unit_props_changed,
+                None,
+            )
+            self._dbus_subs.append((sess_bus, sub_id))
+        except Exception as ex:
+            log_app_error("setup_dbus.systemd1", ex)
+
+
+    def _cleanup_dbus_monitors(self):
+        tid = getattr(self, "_resume_heal_timer_id", None)
+        if tid:
+            try:
+                GLib.source_remove(tid)
+            except Exception:
+                pass
+            self._resume_heal_timer_id = None
+        for bus, sub_id in list(getattr(self, "_dbus_subs", ())):
+            try:
+                bus.signal_unsubscribe(sub_id)
+            except Exception:
+                pass
+        if hasattr(self, "_dbus_subs"):
+            self._dbus_subs.clear()
+
+
     def _on_delete_event(self, widget, event):
         NodeBubbleToolTip.get_instance().hide_tip()
         if self.is_game_mode:
             self._on_quit_app()
             return True
+        self._win_is_visible = False
         widget.hide()
         trim_memory()
         self._schedule_hide_release()
@@ -509,13 +638,29 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
                 if action == "stop_and_exit":
                     self._core_monitor_active = False
                     self._user_stopping_or_restarting = True
+                    self._wake_core_monitor()
+                    stopped_ok = graceful_stop_core(skip_delayed_dns_flush=True, stop_systemd_service=True, base_dir=self.base_dir)
+                    if not stopped_ok:
+                        self._core_monitor_active = True
+                        self._user_stopping_or_restarting = False
+                        self._last_core_running = self._is_core_running()
+                        self._wake_core_monitor()
+                        self._update_core_status_ui()
+                        CenterMsgBox.show_error(
+                            self,
+                            "未能确认代理核心进程已完全退出，已保留当前代理状态并中止退出，请检查日志。\n\n"
+                            "Failed to confirm the proxy core stopped cleanly. Exit aborted and system proxy state preserved.",
+                            title="停止失败 / Stop Failed",
+                        )
+                        return
                     self._last_core_running = False
                     self._cached_mihomo_pid = None
-                    graceful_stop_core(skip_delayed_dns_flush=True, stop_systemd_service=True)
         else:
             clear_system_proxy_completely()
+        self._cleanup_dbus_monitors()
         self._core_monitor_active = False
         self._user_stopping_or_restarting = True
+        self._wake_core_monitor()
         app = self.get_application()
         if app:
             app.quit()
@@ -993,6 +1138,7 @@ def main():
     parser.add_argument("--start", action="store_true", help="Start the proxy engine")
     parser.add_argument("--start-foreground", action="store_true", help="Start the proxy engine in foreground")
     parser.add_argument("--stop", action="store_true", help="Stop the proxy engine")
+    parser.add_argument("--cleanup-proxy", action="store_true", help="Clear system proxy if core is stopped")
     parser.add_argument("--update", action="store_true", help="Update and wash config from URL")
     parser.add_argument("--pull-native", action="store_true", help="Pull native config")
     parser.add_argument("--minimized", action="store_true", help="Start in background")
@@ -1015,9 +1161,11 @@ def main():
             sys.exit(0)
         sys.exit(1)
         
+    if args.cleanup_proxy:
+        cleanup_proxy_if_core_stopped()
+        sys.exit(0)
     if args.stop:
-        stop_daemon_global()
-        return
+        sys.exit(0 if stop_daemon_global() else 1)
     elif args.start:
         start_daemon_global()
         return
@@ -1044,6 +1192,7 @@ def main():
 Description=Dekisugi Proxy Core
 After=network.target
 Before=graphical-session-pre.target gamescope-session.target
+OnFailure=dekisugi-core-cleanup.service
 
 [Service]
 Type=notify
@@ -1058,9 +1207,24 @@ RestartSec=3
 [Install]
 WantedBy=default.target
 """
-    if not os.path.exists(service_file) or open(service_file).read() != service_content:
-        with open(service_file, "w") as f:
-            f.write(service_content)
+    cleanup_service_file = os.path.join(systemd_dir, "dekisugi-core-cleanup.service")
+    cleanup_service_content = f"""[Unit]
+Description=Dekisugi Proxy Failure Cleanup
+
+[Service]
+Type=oneshot
+ExecStart={sys.executable} {MAIN_SCRIPT} --cleanup-proxy
+"""
+    units_changed = False
+    for unit_path, unit_body in (
+        (service_file, service_content),
+        (cleanup_service_file, cleanup_service_content),
+    ):
+        if not os.path.exists(unit_path) or open(unit_path, "r", encoding="utf-8").read() != unit_body:
+            with open(unit_path, "w", encoding="utf-8", newline="\n") as f:
+                f.write(unit_body)
+            units_changed = True
+    if units_changed:
         run_user_systemctl(["daemon-reload"])
 
     is_game_mode = is_game_mode_active()

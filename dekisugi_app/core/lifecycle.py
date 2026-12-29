@@ -24,6 +24,7 @@ from dekisugi_app.common.constants import (
     log_app_error,
 )
 from dekisugi_app.common.system_linux import (
+    CORE_LIFECYCLE_LOCK,
     _flush_linux_dns_caches,
     _is_core_process_alive,
     _list_mihomo_pids,
@@ -238,70 +239,145 @@ def _classify_core_stop(systemd_show_stdout, intentional_recent=False):
     return "crash", exit_info
 
 
+_RESUME_HEAL_LOCK = threading.Lock()
+
+
 def graceful_stop_core(skip_delayed_dns_flush=False, stop_systemd_service=True, base_dir=BASE_DIR):
     """Graceful shutdown: PATCH tun=false + DELETE /connections -> wait TUN release -> scoped stop w/ confirm -> transactional proxy restore -> DNS flush.
 
-    Returns True iff no mihomo process scoped to base_dir remains alive.
+    Returns True iff no mihomo process scoped to base_dir remains alive. Only clears system proxy & flushes DNS when stopped.
     """
-    _mark_intentional_stop()
-    had_running = _is_core_process_alive(base_dir)
-    was_tun = False
-    confirmed_stopped = True
-    try:
-        if had_running:
-            cport = get_configured_controller_port(base_dir)
-            live_tun = _query_live_tun_state(cport, timeout=0.3)
-            was_tun = live_tun if live_tun is not None else _is_tun_enabled_in_active_yaml(base_dir)
-            if live_tun is True:
-                patched = _ctrl_api_simple("PATCH", "/configs", cport, {"tun": {"enable": False}}, timeout=0.6)
-                _ctrl_api_simple("DELETE", "/connections", cport, timeout=0.4)
-                if patched:
-                    for _ in range(10):
-                        if _query_live_tun_state(cport, timeout=0.15) is not True:
-                            break
-                        time.sleep(0.04)
-                    time.sleep(0.2)
-            else:
-                _ctrl_api_simple("DELETE", "/connections", cport, timeout=0.4)
+    with CORE_LIFECYCLE_LOCK:
+        _mark_intentional_stop()
+        had_running = _is_core_process_alive(base_dir)
+        was_tun = False
+        confirmed_stopped = True
+        try:
+            if had_running:
+                cport = get_configured_controller_port(base_dir)
+                live_tun = _query_live_tun_state(cport, timeout=0.3)
+                was_tun = live_tun if live_tun is not None else _is_tun_enabled_in_active_yaml(base_dir)
+                if live_tun is True:
+                    patched = _ctrl_api_simple("PATCH", "/configs", cport, {"tun": {"enable": False}}, timeout=0.6)
+                    _ctrl_api_simple("DELETE", "/connections", cport, timeout=0.4)
+                    if patched:
+                        for _ in range(10):
+                            if _query_live_tun_state(cport, timeout=0.15) is not True:
+                                break
+                            time.sleep(0.04)
+                        time.sleep(0.2)
+                else:
+                    _ctrl_api_simple("DELETE", "/connections", cport, timeout=0.4)
 
-        if stop_systemd_service:
-            try:
-                run_user_systemctl(["stop", "dekisugi-core"], timeout=8)
-            except Exception as e:
-                log_app_error("graceful_stop_core.systemd", e)
+            if stop_systemd_service:
+                try:
+                    run_user_systemctl(["stop", "dekisugi-core"], timeout=8)
+                except Exception as e:
+                    log_app_error("graceful_stop_core.systemd", e)
 
-        # Terminate any remaining path-scoped mihomo processes cleanly (SIGTERM 1.5s -> SIGKILL 1.0s w/ confirm)
-        pids = _list_mihomo_pids(base_dir)
-        for pid in pids:
-            if not terminate_process_with_confirm(pid, grace_sec=1.5, kill_sec=1.0):
+            # Terminate any remaining path-scoped mihomo processes cleanly (SIGTERM 1.5s -> SIGKILL 1.0s w/ confirm)
+            pids = _list_mihomo_pids(base_dir)
+            for pid in pids:
+                if not terminate_process_with_confirm(pid, grace_sec=1.5, kill_sec=1.0):
+                    confirmed_stopped = False
+
+            remaining_pids = _list_mihomo_pids(base_dir)
+            if remaining_pids or not confirmed_stopped:
                 confirmed_stopped = False
+                log_app_error(
+                    "graceful_stop_core.still_alive",
+                    f"mihomo PIDs remained alive after SIGTERM/SIGKILL: {remaining_pids}",
+                )
+                return False
 
-        if _list_mihomo_pids(base_dir):
-            confirmed_stopped = False
+            clear_system_proxy_completely(base_dir=base_dir)
+            _flush_linux_dns_caches()
 
-        clear_system_proxy_completely(base_dir=base_dir)
-        _flush_linux_dns_caches()
-
-        if had_running and not skip_delayed_dns_flush:
-            if was_tun:
-                time.sleep(0.25)
-                _flush_linux_dns_caches()
-            def _delayed_flush():
-                time.sleep(0.8 if was_tun else 0.4)
-                if not _is_core_process_alive(base_dir):
+            if had_running and not skip_delayed_dns_flush:
+                if was_tun:
+                    time.sleep(0.25)
                     _flush_linux_dns_caches()
-            threading.Thread(target=_delayed_flush, daemon=True).start()
-    except Exception as e:
-        log_app_error("graceful_stop_core", e)
-        confirmed_stopped = not _is_core_process_alive(base_dir)
-    return confirmed_stopped
+                def _delayed_flush():
+                    time.sleep(0.8 if was_tun else 0.4)
+                    if not _is_core_process_alive(base_dir):
+                        _flush_linux_dns_caches()
+                threading.Thread(target=_delayed_flush, daemon=True).start()
+        except Exception as e:
+            log_app_error("graceful_stop_core", e)
+            confirmed_stopped = not _is_core_process_alive(base_dir)
+        return confirmed_stopped
 
 
-def stop_daemon_global():
+def stop_daemon_global(base_dir=BASE_DIR):
     print("[dekisugi] 准备优雅停止核心引擎...")
     # Called by `dekisugi.py --stop` (also systemd ExecStop): avoid recursive systemctl stop
-    graceful_stop_core(skip_delayed_dns_flush=False, stop_systemd_service=False)
-    print("[dekisugi] 引擎已完全停止，系统网络已彻底还原直连！")
+    ok = graceful_stop_core(skip_delayed_dns_flush=False, stop_systemd_service=False, base_dir=base_dir)
+    if ok:
+        print("[dekisugi] 引擎已完全停止，系统网络已彻底还原直连！")
+        return True
+    print("[dekisugi] 警告：未能确认核心进程已完全退出，保留当前代理状态以便排查。", file=sys.stderr)
+    return False
+
+
+def cleanup_proxy_if_core_stopped(base_dir=BASE_DIR):
+    """OnFailure cleanup helper: clear system proxy & flush DNS only when scoped core is dead."""
+    with CORE_LIFECYCLE_LOCK:
+        if _is_core_process_alive(base_dir):
+            return False
+        clear_system_proxy_completely(base_dir=base_dir)
+        _flush_linux_dns_caches()
+        return True
+
+
+def verify_live_tun_state(expected_enabled, base_dir=BASE_DIR, attempts=6, interval_sec=0.25):
+    """Poll Mihomo controller until live tun.enable matches expected_enabled or attempts run out."""
+    cport = get_configured_controller_port(base_dir)
+    last_live = None
+    total = max(1, int(attempts))
+    for i in range(total):
+        live = _query_live_tun_state(cport, timeout=0.5)
+        last_live = live
+        if live is not None and bool(live) == bool(expected_enabled):
+            return True, bool(live)
+        if i + 1 < total and interval_sec > 0:
+            time.sleep(interval_sec)
+    return False, last_live
+
+
+def heal_after_system_resume(base_dir=BASE_DIR, reload_fn=None):
+    """Event-driven post-resume recovery: verify TUN, drop stale connections, and flush DNS."""
+    if not _RESUME_HEAL_LOCK.acquire(blocking=False):
+        return {"status": "busy"}
+    try:
+        with CORE_LIFECYCLE_LOCK:
+            if not _is_core_process_alive(base_dir):
+                return {"status": "skipped_not_running"}
+            cport = get_configured_controller_port(base_dir)
+            tun_expected = _is_tun_enabled_in_active_yaml(base_dir)
+            live_tun = _query_live_tun_state(cport, timeout=1.0)
+            reloaded = False
+            if tun_expected and live_tun is not True:
+                ok_reload = False
+                if reload_fn is not None:
+                    try:
+                        res = reload_fn()
+                        ok_reload = bool(res[0] if isinstance(res, tuple) else res)
+                    except Exception as ex:
+                        log_app_error("heal_after_system_resume.reload", ex)
+                if not ok_reload:
+                    _ctrl_api_simple("PATCH", "/configs", cport, {"tun": {"enable": True}}, timeout=2.0)
+                reloaded = True
+            cleared_conns = bool(_ctrl_api_simple("DELETE", "/connections", cport, timeout=1.0))
+            _flush_linux_dns_caches()
+            return {
+                "status": "healed",
+                "tun_expected": tun_expected,
+                "live_tun_before": live_tun,
+                "reloaded": reloaded,
+                "cleared_conns": cleared_conns,
+            }
+    finally:
+        _RESUME_HEAL_LOCK.release()
 
 
 def start_daemon_global(foreground=False):
@@ -346,6 +422,7 @@ def _run_headless_cli(argv):
     parser.add_argument("--start", action="store_true")
     parser.add_argument("--start-foreground", action="store_true")
     parser.add_argument("--stop", action="store_true")
+    parser.add_argument("--cleanup-proxy", action="store_true")
     parser.add_argument("--update", action="store_true")
     parser.add_argument("--pull-native", action="store_true")
     args, _ = parser.parse_known_args(argv)
@@ -358,9 +435,11 @@ def _run_headless_cli(argv):
         settings = load_settings_global()
         url = settings.get("NativeUrl", "")
         sys.exit(0 if (url and download_and_wash_config(url, "original.yaml")) else 1)
-    elif args.stop:
-        stop_daemon_global()
+    elif args.cleanup_proxy:
+        cleanup_proxy_if_core_stopped()
         sys.exit(0)
+    elif args.stop:
+        sys.exit(0 if stop_daemon_global() else 1)
     elif args.start:
         start_daemon_global()
         sys.exit(0)
@@ -379,4 +458,4 @@ def _run_headless_cli(argv):
         sys.exit(rc if isinstance(rc, int) else 0)
 
 
-_HEADLESS_CLI_FLAGS = {"--start", "--start-foreground", "--stop", "--update", "--pull-native"}
+_HEADLESS_CLI_FLAGS = {"--start", "--start-foreground", "--stop", "--cleanup-proxy", "--update", "--pull-native"}

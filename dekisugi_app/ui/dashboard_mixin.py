@@ -26,11 +26,15 @@ from dekisugi_app.common.constants import (
     trim_memory,
 )
 from dekisugi_app.common.system_linux import (
+    CORE_LIFECYCLE_LOCK,
     _flush_linux_dns_caches,
+    _is_proc_alive_and_not_zombie,
+    _list_mihomo_pids,
     apply_system_proxy_port,
     check_user_password_set,
     clear_system_proxy_completely,
     detect_linux_tun_conflicts,
+    diagnose_tun_environment,
     ensure_mihomo_executable,
     run_user_systemctl,
     sync_desktop_and_menu_shortcuts,
@@ -50,6 +54,8 @@ from dekisugi_app.core.lifecycle import (
     download_and_wash_config,
     download_and_wash_native_config,
     graceful_stop_core,
+    heal_after_system_resume,
+    verify_live_tun_state,
 )
 from dekisugi_app.core.update_service import UpdateService
 from dekisugi_app.core.yaml_config import (
@@ -1129,74 +1135,21 @@ class DashboardMixin:
         cached_pid = getattr(self, '_cached_mihomo_pid', None)
         if cached_pid:
             try:
-                comm_file = f"/proc/{cached_pid}/comm"
-                if os.path.exists(comm_file):
-                    with open(comm_file, "r") as f:
-                        if "mihomo" in f.read():
-                            return True
+                if _is_proc_alive_and_not_zombie(cached_pid):
+                    comm_file = f"/proc/{cached_pid}/comm"
+                    if os.path.exists(comm_file):
+                        with open(comm_file, "r", encoding="utf-8", errors="ignore") as f:
+                            if "mihomo" in f.read():
+                                return True
             except Exception:
                 pass
             self._cached_mihomo_pid = None
 
-        # 1. 优先通过 systemctl --user 检测（带环境清洗，防止 GameMode 下 Steam 库路径干扰）
-        try:
-            res = run_user_systemctl(["is-active", "dekisugi-core"])
-            if res.stdout.strip() == "active":
-                try:
-                    for pid_dir in os.listdir("/proc"):
-                        if pid_dir.isdigit():
-                            cf = f"/proc/{pid_dir}/comm"
-                            if os.path.exists(cf):
-                                with open(cf, "r") as f:
-                                    if "mihomo" in f.read():
-                                        self._cached_mihomo_pid = int(pid_dir)
-                                        break
-                except Exception:
-                    pass
-                return True
-        except Exception:
-            pass
-
-        # 2. 强力纯 Python /proc 扫描（零外部子进程，完全免疫 Steam 运行库与环境变量污染）
-        try:
-            for pid_dir in os.listdir("/proc"):
-                if not pid_dir.isdigit():
-                    continue
-                comm_file = f"/proc/{pid_dir}/comm"
-                if os.path.exists(comm_file):
-                    try:
-                        with open(comm_file, "r") as f:
-                            if "mihomo" in f.read():
-                                self._cached_mihomo_pid = int(pid_dir)
-                                return True
-                    except Exception:
-                        pass
-        except Exception:
-            pass
-
-        # 3. 后备外部命令检测：干净环境下执行 pgrep
-        try:
-            clean_env = os.environ.copy()
-            clean_env.pop("LD_LIBRARY_PATH", None)
-            clean_env.pop("LD_PRELOAD", None)
-            res = subprocess.run(["pgrep", "-f", "mihomo"], capture_output=True, text=True, env=clean_env)
-            if res.returncode == 0 and res.stdout.strip():
-                return True
-        except Exception:
-            pass
-
-        # 4. 端口探测后备：检查 mihomo 默认端口 9090 或混合代理端口 7890 是否正常响应
-        try:
-            import socket
-            for port in (9090, 7890):
-                try:
-                    with socket.create_connection(("127.0.0.1", port), timeout=0.15):
-                        return True
-                except Exception:
-                    pass
-        except Exception:
-            pass
-
+        # 1. 纯 Python /proc 路径作用域扫描（0 子进程，避免停止态轮询 fork 风暴与端口误判）
+        pids = _list_mihomo_pids(self.base_dir)
+        if pids:
+            self._cached_mihomo_pid = pids[0]
+            return True
         return False
 
 
@@ -1393,14 +1346,21 @@ class DashboardMixin:
         self._core_monitor_started = True
         self._core_monitor_active = True
 
+        if not hasattr(self, "_monitor_wakeup"):
+            self._monitor_wakeup = threading.Event()
+
         def monitor_worker():
-            loop_cnt = 0
+            last_trim_ts = time.monotonic()
             while getattr(self, '_core_monitor_active', True):
-                time.sleep(2.5)
+                visible = bool(getattr(self, "_win_is_visible", False) or getattr(self, "is_game_mode", False))
+                wait_sec = 2.5 if visible else 8.0
+                self._monitor_wakeup.wait(timeout=wait_sec)
+                self._monitor_wakeup.clear()
                 if not getattr(self, '_core_monitor_active', True):
                     break
-                loop_cnt += 1
-                if loop_cnt % 120 == 0:  # 每 5 分钟轻量级主动回收一次堆内存
+                now_ts = time.monotonic()
+                if now_ts - last_trim_ts >= 300.0:  # 每 5 分钟轻量级主动回收一次堆内存
+                    last_trim_ts = now_ts
                     trim_memory()
 
                 if (getattr(self, '_core_status', '') == "processing" or 
@@ -1410,6 +1370,7 @@ class DashboardMixin:
                     getattr(self, '_is_stopping', False)):
                     continue
                 try:
+                    visible = bool(getattr(self, "_win_is_visible", False) or getattr(self, "is_game_mode", False))
                     was_running = getattr(self, '_last_core_running', False)
                     running = self._is_core_running()
                     self._last_core_running = running
@@ -1466,7 +1427,7 @@ class DashboardMixin:
                     new_status = "running" if running else "stopped"
                     if new_status != getattr(self, '_core_status', ''):
                         GLib.idle_add(lambda ns=new_status: self._update_core_status_ui(ns))
-                    else:
+                    elif visible:
                         self._schedule_live_metrics_refresh(running)
                 except Exception:
                     pass
@@ -1546,68 +1507,97 @@ class DashboardMixin:
 
     def _hot_toggle_tun_worker(self, is_enable, force_restart=False):
         try:
-            cport = get_configured_controller_port(self.base_dir)
-            # 1. 同步系统代理设置 (开启 TUN 则彻底清理传统代理；关闭 TUN 则恢复系统代理)
-            self._sync_system_proxy(enable_proxy=not is_enable)
+            with CORE_LIFECYCLE_LOCK:
+                cport = get_configured_controller_port(self.base_dir)
+                # 1. 同步系统代理设置 (开启 TUN 则彻底清理传统代理；关闭 TUN 则恢复系统代理)
+                self._sync_system_proxy(enable_proxy=not is_enable)
 
-            active_yaml = get_active_yaml_path(self.base_dir)
-            is_active = False
+                active_yaml = get_active_yaml_path(self.base_dir)
+                is_active = False
+                live_tun = None
 
-            if force_restart:
-                _mark_intentional_stop()
-                run_user_systemctl(["restart", "dekisugi-core"], check=True)
-                for _ in range(20):
-                    time.sleep(0.25)
-                    res = run_user_systemctl(["is-active", "dekisugi-core"])
-                    if res.stdout.strip() == "active":
-                        is_active = True
-                        _flush_linux_dns_caches()
-                        break
-            else:
-                # 2. 对齐 Windows PUT /configs?force=true 整块配置原子热切 (防 v1.19 残缺 PATCH 重置参数)
-                ok, err = self._sync_clash_hot_reload(active_yaml, timeout=15)
-                if ok:
-                    is_active = True
-                    _ctrl_api_simple("DELETE", "/connections", cport, timeout=1.0)
-                    _flush_linux_dns_caches()
-                else:
-                    log_app_error("_hot_toggle_tun.ReloadCoreConfig", err)
-                    _ctrl_api_simple("PATCH", "/configs", cport, {"tun": {"enable": is_enable}}, timeout=2.0)
-                    live_state = _query_live_tun_state(cport, timeout=0.6)
-                    if live_state is not None and bool(live_state) == bool(is_enable):
-                        is_active = True
-                        _ctrl_api_simple("DELETE", "/connections", cport, timeout=1.0)
-                        _flush_linux_dns_caches()
-                    else:
-                        _mark_intentional_stop()
-                        run_user_systemctl(["restart", "dekisugi-core"], check=True)
-                        for _ in range(15):
-                            time.sleep(0.3)
-                            res = run_user_systemctl(["is-active", "dekisugi-core"])
-                            if res.stdout.strip() == "active":
-                                is_active = True
-                                _flush_linux_dns_caches()
-                                break
-
-            if is_active:
-                self._update_core_status_ui("running")
-                if is_enable:
-                    GLib.idle_add(lambda: self._toast("✅ TUN mode enabled (Global virtual NIC)"))
-                else:
-                    GLib.idle_add(lambda: self._toast("✅ TUN mode disabled (Switched to system proxy)"))
-            else:
-                revert_state = not is_enable
-                self.settings["TunMode"] = revert_state
-                self._save_settings()
-                self._update_tun_in_config(revert_state)
-                self._sync_system_proxy(enable_proxy=not revert_state)
-                r_ok, _ = self._sync_clash_hot_reload(active_yaml, timeout=10)
-                if not r_ok:
+                if force_restart:
                     _mark_intentional_stop()
-                    run_user_systemctl(["restart", "dekisugi-core"])
-                self._update_core_status_ui()
-                GLib.idle_add(lambda: self._safe_sync_tun_switches(revert_state))
-                GLib.idle_add(lambda: self._toast("❌ Failed to switch TUN mode, reverted"))
+                    run_user_systemctl(["restart", "dekisugi-core"], check=True)
+                    svc_ok = False
+                    for _ in range(20):
+                        time.sleep(0.25)
+                        res = run_user_systemctl(["is-active", "dekisugi-core"])
+                        if res.stdout.strip() == "active":
+                            svc_ok = True
+                            break
+                    if svc_ok:
+                        tun_ok, live_tun = verify_live_tun_state(is_enable, base_dir=self.base_dir, attempts=6, interval_sec=0.25)
+                        if tun_ok:
+                            is_active = True
+                            _flush_linux_dns_caches()
+                else:
+                    # 2. 对齐 Windows PUT /configs?force=true 整块配置原子热切 (防 v1.19 残缺 PATCH 重置参数)
+                    ok, err = self._sync_clash_hot_reload(active_yaml, timeout=15)
+                    if ok:
+                        tun_ok, live_tun = verify_live_tun_state(is_enable, base_dir=self.base_dir, attempts=6, interval_sec=0.25)
+                        if tun_ok:
+                            is_active = True
+                            _ctrl_api_simple("DELETE", "/connections", cport, timeout=1.0)
+                            _flush_linux_dns_caches()
+                        else:
+                            log_app_error("_hot_toggle_tun.VerifyAfterReload", f"expected={is_enable}, live={live_tun}")
+                    else:
+                        log_app_error("_hot_toggle_tun.ReloadCoreConfig", err)
+
+                    if not is_active:
+                        _ctrl_api_simple("PATCH", "/configs", cport, {"tun": {"enable": is_enable}}, timeout=2.0)
+                        tun_ok, live_tun = verify_live_tun_state(is_enable, base_dir=self.base_dir, attempts=6, interval_sec=0.25)
+                        if tun_ok:
+                            is_active = True
+                            _ctrl_api_simple("DELETE", "/connections", cport, timeout=1.0)
+                            _flush_linux_dns_caches()
+                        else:
+                            _mark_intentional_stop()
+                            run_user_systemctl(["restart", "dekisugi-core"], check=True)
+                            svc_ok = False
+                            for _ in range(15):
+                                time.sleep(0.3)
+                                res = run_user_systemctl(["is-active", "dekisugi-core"])
+                                if res.stdout.strip() == "active":
+                                    svc_ok = True
+                                    break
+                            if svc_ok:
+                                tun_ok, live_tun = verify_live_tun_state(is_enable, base_dir=self.base_dir, attempts=6, interval_sec=0.25)
+                                if tun_ok:
+                                    is_active = True
+                                    _flush_linux_dns_caches()
+
+                if is_active:
+                    self._update_core_status_ui("running")
+                    if is_enable:
+                        GLib.idle_add(lambda: self._toast("✅ TUN mode enabled (Global virtual NIC)"))
+                    else:
+                        GLib.idle_add(lambda: self._toast("✅ TUN mode disabled (Switched to system proxy)"))
+                else:
+                    fail_code, fail_msg = ("", "")
+                    if is_enable:
+                        fail_code, fail_msg = diagnose_tun_environment(self.base_dir)
+                        log_app_error("_hot_toggle_tun.verify_failed", f"{fail_code}: live_tun={live_tun} ({fail_msg})")
+                    revert_state = not is_enable
+                    self.settings["TunMode"] = revert_state
+                    self._save_settings()
+                    self._update_tun_in_config(revert_state)
+                    self._sync_system_proxy(enable_proxy=not revert_state)
+                    r_ok, _ = self._sync_clash_hot_reload(active_yaml, timeout=10)
+                    if not r_ok:
+                        _mark_intentional_stop()
+                        run_user_systemctl(["restart", "dekisugi-core"])
+                    self._update_core_status_ui()
+                    GLib.idle_add(lambda: self._safe_sync_tun_switches(revert_state))
+                    if is_enable and fail_code:
+                        GLib.idle_add(lambda fc=fail_code: self._toast(f"❌ TUN failed ({fc}), reverted"))
+                        if fail_code in ("missing_capability", "no_tun_device"):
+                            GLib.idle_add(
+                                lambda m=fail_msg: CenterMsgBox.show_error(self, m, title="TUN 启用失败 / TUN Enable Failed")
+                            )
+                    else:
+                        GLib.idle_add(lambda: self._toast("❌ Failed to switch TUN mode, reverted"))
         except Exception as e:
             print(f"Error toggling TUN: {e}")
             GLib.idle_add(lambda: self._toast(f"❌ TUN mode switch error: {str(e)[:40]}"))
@@ -1666,24 +1656,25 @@ class DashboardMixin:
             config_path = os.path.join(self.config_dir, "original.yaml" if mode == "native" else "config.yaml")
 
         def run():
-            if not self._is_core_running():
-                if not silent:
-                    GLib.idle_add(lambda: self._toast("✅ Configuration saved (Core not running)"))
-                if callback:
-                    GLib.idle_add(lambda: callback(False, "Core not running"))
-                return
+            with CORE_LIFECYCLE_LOCK:
+                if not self._is_core_running():
+                    if not silent:
+                        GLib.idle_add(lambda: self._toast("✅ Configuration saved (Core not running)"))
+                    if callback:
+                        GLib.idle_add(lambda: callback(False, "Core not running"))
+                    return
 
-            ok, err = self._sync_clash_hot_reload(config_path, timeout=15)
-            if ok:
-                if not silent:
-                    GLib.idle_add(lambda: self._toast(on_success_msg))
-                if callback:
-                    GLib.idle_add(lambda: callback(True, on_success_msg))
-            else:
-                if not silent:
-                    GLib.idle_add(lambda m=err[:60]: self._toast(f"❌ Hot reload failed: {m}"))
-                if callback:
-                    GLib.idle_add(lambda m=err: callback(False, m))
+                ok, err = self._sync_clash_hot_reload(config_path, timeout=15)
+                if ok:
+                    if not silent:
+                        GLib.idle_add(lambda: self._toast(on_success_msg))
+                    if callback:
+                        GLib.idle_add(lambda: callback(True, on_success_msg))
+                else:
+                    if not silent:
+                        GLib.idle_add(lambda m=err[:60]: self._toast(f"❌ Hot reload failed: {m}"))
+                    if callback:
+                        GLib.idle_add(lambda m=err: callback(False, m))
 
         threading.Thread(target=run, daemon=True).start()
 
@@ -1967,15 +1958,16 @@ class DashboardMixin:
             self._user_stopping_or_restarting = True
             GLib.idle_add(lambda: self._update_core_status_ui("processing"))
             try:
-                graceful_stop_core(skip_delayed_dns_flush=True, stop_systemd_service=True)
-                self._cached_mihomo_pid = None
-                run_user_systemctl(["start", "dekisugi-core"], timeout=10)
-                for _ in range(12):
-                    core_pid, _ = self.clash_api.get_mihomo_process_info()
-                    if core_pid != "--":
-                        break
-                    time.sleep(0.2)
-                self._last_core_running = self._is_core_running()
+                with CORE_LIFECYCLE_LOCK:
+                    graceful_stop_core(skip_delayed_dns_flush=True, stop_systemd_service=True, base_dir=self.base_dir)
+                    self._cached_mihomo_pid = None
+                    run_user_systemctl(["start", "dekisugi-core"], timeout=10)
+                    for _ in range(12):
+                        core_pid, _ = self.clash_api.get_mihomo_process_info()
+                        if core_pid != "--":
+                            break
+                        time.sleep(0.2)
+                    self._last_core_running = self._is_core_running()
             finally:
                 self._user_stopping_or_restarting = False
                 GLib.idle_add(lambda: self._update_core_status_ui())
@@ -2042,47 +2034,48 @@ class DashboardMixin:
         """桌面托盘自启动 (--minimized) 时平滑确认核心就绪：核心已在运行则绝不停止或重启，避免打断其他桌面自启应用连接。"""
         def run_ensure():
             try:
-                svc_state = ""
-                try:
-                    svc_state = run_user_systemctl(["is-active", "dekisugi-core"], timeout=4).stdout.strip()
-                except Exception:
-                    pass
-                already_running = self._is_core_running() or (svc_state == "active")
+                with CORE_LIFECYCLE_LOCK:
+                    svc_state = ""
+                    try:
+                        svc_state = run_user_systemctl(["is-active", "dekisugi-core"], timeout=4).stdout.strip()
+                    except Exception:
+                        pass
+                    already_running = self._is_core_running() or (svc_state == "active")
 
-                if already_running:
-                    if not _is_tun_enabled_in_active_yaml(self.base_dir):
-                        proxy_port = get_configured_proxy_port(self.base_dir)
-                        if not self._is_desktop_proxy_already_synced(proxy_port):
-                            self._sync_system_proxy(True)
-                    self._last_core_running = True
-                    GLib.idle_add(lambda: self._update_core_status_ui("running"))
-                    return
+                    if already_running:
+                        if not _is_tun_enabled_in_active_yaml(self.base_dir):
+                            proxy_port = get_configured_proxy_port(self.base_dir)
+                            if not self._is_desktop_proxy_already_synced(proxy_port):
+                                self._sync_system_proxy(True)
+                        self._last_core_running = True
+                        GLib.idle_add(lambda: self._update_core_status_ui("running"))
+                        return
 
-                if svc_state == "activating":
+                    if svc_state == "activating":
+                        GLib.idle_add(lambda: self._update_core_status_ui("processing"))
+                        for _ in range(20):
+                            core_pid, _ = self.clash_api.get_mihomo_process_info()
+                            if core_pid != "--":
+                                break
+                            time.sleep(0.2)
+                        self._last_core_running = self._is_core_running()
+                        GLib.idle_add(lambda: self._update_core_status_ui())
+                        return
+
+                    # 核心未运行：直接拉起服务（不先 stop/清空代理）
+                    self._user_stopping_or_restarting = True
                     GLib.idle_add(lambda: self._update_core_status_ui("processing"))
-                    for _ in range(20):
-                        core_pid, _ = self.clash_api.get_mihomo_process_info()
-                        if core_pid != "--":
-                            break
-                        time.sleep(0.2)
-                    self._last_core_running = self._is_core_running()
-                    GLib.idle_add(lambda: self._update_core_status_ui())
-                    return
-
-                # 核心未运行：直接拉起服务（不先 stop/清空代理）
-                self._user_stopping_or_restarting = True
-                GLib.idle_add(lambda: self._update_core_status_ui("processing"))
-                try:
-                    run_user_systemctl(["start", "dekisugi-core"], timeout=10)
-                    for _ in range(20):
-                        core_pid, _ = self.clash_api.get_mihomo_process_info()
-                        if core_pid != "--":
-                            break
-                        time.sleep(0.2)
-                    self._last_core_running = self._is_core_running()
-                finally:
-                    self._user_stopping_or_restarting = False
-                    GLib.idle_add(lambda: self._update_core_status_ui())
+                    try:
+                        run_user_systemctl(["start", "dekisugi-core"], timeout=10)
+                        for _ in range(20):
+                            core_pid, _ = self.clash_api.get_mihomo_process_info()
+                            if core_pid != "--":
+                                break
+                            time.sleep(0.2)
+                        self._last_core_running = self._is_core_running()
+                    finally:
+                        self._user_stopping_or_restarting = False
+                        GLib.idle_add(lambda: self._update_core_status_ui())
             except Exception as e:
                 log_app_error("_ensure_core_ready_bg", e)
         threading.Thread(target=run_ensure, daemon=True).start()
@@ -2270,43 +2263,44 @@ class DashboardMixin:
 
         def run():
             try:
-                try:
-                    res = run_user_systemctl(["is-active", "dekisugi-core"], timeout=3)
-                    if res.stdout.strip() == "active":
-                        self._last_core_running = True
-                        GLib.idle_add(lambda: self._update_core_status_ui("running"))
-                        GLib.idle_add(lambda: self._toast("⚠️ Service is already running"))
+                with CORE_LIFECYCLE_LOCK:
+                    try:
+                        res = run_user_systemctl(["is-active", "dekisugi-core"], timeout=3)
+                        if res.stdout.strip() == "active":
+                            self._last_core_running = True
+                            GLib.idle_add(lambda: self._update_core_status_ui("running"))
+                            GLib.idle_add(lambda: self._toast("⚠️ Service is already running"))
+                            return
+                    except Exception:
+                        pass
+
+                    if not self._preflight_active_config_test():
                         return
-                except Exception:
-                    pass
 
-                if not self._preflight_active_config_test():
-                    return
-
-                GLib.idle_add(lambda: self._toast("⏳ Starting core service..."))
-                try:
-                    run_user_systemctl(["start", "dekisugi-core"], check=True, timeout=10)
-                    time.sleep(1.2)
-                    res = run_user_systemctl(["is-active", "dekisugi-core"], timeout=3)
-                    if res.stdout.strip() == "active" or self._is_core_running():
-                        self._last_core_running = True
-                        GLib.idle_add(lambda: self._update_core_status_ui("running"))
-                        GLib.idle_add(lambda: self._toast("▶ Core started successfully"))
-                        self._schedule_post_start_refresh()
-                    else:
+                    GLib.idle_add(lambda: self._toast("⏳ Starting core service..."))
+                    try:
+                        run_user_systemctl(["start", "dekisugi-core"], check=True, timeout=10)
+                        time.sleep(1.2)
+                        res = run_user_systemctl(["is-active", "dekisugi-core"], timeout=3)
+                        if res.stdout.strip() == "active" or self._is_core_running():
+                            self._last_core_running = True
+                            GLib.idle_add(lambda: self._update_core_status_ui("running"))
+                            GLib.idle_add(lambda: self._toast("▶ Core started successfully"))
+                            self._schedule_post_start_refresh()
+                        else:
+                            self._last_core_running = False
+                            GLib.idle_add(lambda: self._update_core_status_ui("stopped"))
+                            j_res = subprocess.run(["journalctl", "--user", "-u", "dekisugi-core", "-n", "1", "--no-pager"], capture_output=True, text=True, timeout=3)
+                            err = j_res.stdout.strip().split('\n')[-1] if j_res.stdout else "Unknown error"
+                            if len(err) > 35: err = err[:32] + "..."
+                            GLib.idle_add(lambda e=err: self._toast(f"❌ Start failed: {e}"))
+                    except Exception as e:
                         self._last_core_running = False
+                        log_app_error("_on_start_engine", e)
                         GLib.idle_add(lambda: self._update_core_status_ui("stopped"))
-                        j_res = subprocess.run(["journalctl", "--user", "-u", "dekisugi-core", "-n", "1", "--no-pager"], capture_output=True, text=True, timeout=3)
-                        err = j_res.stdout.strip().split('\n')[-1] if j_res.stdout else "Unknown error"
+                        err = str(e)
                         if len(err) > 35: err = err[:32] + "..."
-                        GLib.idle_add(lambda e=err: self._toast(f"❌ Start failed: {e}"))
-                except Exception as e:
-                    self._last_core_running = False
-                    log_app_error("_on_start_engine", e)
-                    GLib.idle_add(lambda: self._update_core_status_ui("stopped"))
-                    err = str(e)
-                    if len(err) > 35: err = err[:32] + "..."
-                    GLib.idle_add(lambda m=err: self._toast(f"❌ Start failed: {m}"))
+                        GLib.idle_add(lambda m=err: self._toast(f"❌ Start failed: {m}"))
             finally:
                 self._is_starting = False
                 def _post():
@@ -2327,35 +2321,36 @@ class DashboardMixin:
 
         def run():
             try:
-                if not self._preflight_active_config_test():
-                    return
+                with CORE_LIFECYCLE_LOCK:
+                    if not self._preflight_active_config_test():
+                        return
 
-                GLib.idle_add(lambda: self._toast("⏳ Restarting core service..."))
-                try:
-                    graceful_stop_core(skip_delayed_dns_flush=True, stop_systemd_service=True)
-                    self._cached_mihomo_pid = None
-                    run_user_systemctl(["start", "dekisugi-core"], check=True, timeout=10)
-                    time.sleep(1.2)
-                    res = run_user_systemctl(["is-active", "dekisugi-core"], timeout=3)
-                    if res.stdout.strip() == "active" or self._is_core_running():
-                        self._last_core_running = True
-                        GLib.idle_add(lambda: self._update_core_status_ui("running"))
-                        GLib.idle_add(lambda: self._toast("🔄 Core restarted successfully"))
-                        self._schedule_post_start_refresh()
-                    else:
+                    GLib.idle_add(lambda: self._toast("⏳ Restarting core service..."))
+                    try:
+                        graceful_stop_core(skip_delayed_dns_flush=True, stop_systemd_service=True, base_dir=self.base_dir)
+                        self._cached_mihomo_pid = None
+                        run_user_systemctl(["start", "dekisugi-core"], check=True, timeout=10)
+                        time.sleep(1.2)
+                        res = run_user_systemctl(["is-active", "dekisugi-core"], timeout=3)
+                        if res.stdout.strip() == "active" or self._is_core_running():
+                            self._last_core_running = True
+                            GLib.idle_add(lambda: self._update_core_status_ui("running"))
+                            GLib.idle_add(lambda: self._toast("🔄 Core restarted successfully"))
+                            self._schedule_post_start_refresh()
+                        else:
+                            self._last_core_running = False
+                            GLib.idle_add(lambda: self._update_core_status_ui("stopped"))
+                            j_res = subprocess.run(["journalctl", "--user", "-u", "dekisugi-core", "-n", "1", "--no-pager"], capture_output=True, text=True, timeout=3)
+                            err = j_res.stdout.strip().split('\n')[-1] if j_res.stdout else "Unknown error"
+                            if len(err) > 35: err = err[:32] + "..."
+                            GLib.idle_add(lambda e=err: self._toast(f"❌ Restart failed: {e}"))
+                    except Exception as e:
                         self._last_core_running = False
+                        log_app_error("_on_restart_engine", e)
                         GLib.idle_add(lambda: self._update_core_status_ui("stopped"))
-                        j_res = subprocess.run(["journalctl", "--user", "-u", "dekisugi-core", "-n", "1", "--no-pager"], capture_output=True, text=True, timeout=3)
-                        err = j_res.stdout.strip().split('\n')[-1] if j_res.stdout else "Unknown error"
+                        err = str(e)
                         if len(err) > 35: err = err[:32] + "..."
-                        GLib.idle_add(lambda e=err: self._toast(f"❌ Restart failed: {e}"))
-                except Exception as e:
-                    self._last_core_running = False
-                    log_app_error("_on_restart_engine", e)
-                    GLib.idle_add(lambda: self._update_core_status_ui("stopped"))
-                    err = str(e)
-                    if len(err) > 35: err = err[:32] + "..."
-                    GLib.idle_add(lambda m=err: self._toast(f"❌ Restart failed: {m}"))
+                        GLib.idle_add(lambda m=err: self._toast(f"❌ Restart failed: {m}"))
             finally:
                 self._user_stopping_or_restarting = False
                 self._is_restarting = False
@@ -2377,13 +2372,29 @@ class DashboardMixin:
 
         def run():
             try:
-                GLib.idle_add(lambda: self._toast("⏳ Stopping core service..."))
-                graceful_stop_core(skip_delayed_dns_flush=False, stop_systemd_service=True)
-                self._cached_mihomo_pid = None
-                self._last_core_running = False
-                trim_memory()
-                GLib.idle_add(lambda: self._update_core_status_ui("stopped"))
-                GLib.idle_add(lambda: self._toast("⏹ Core stopped successfully (Direct mode)"))
+                with CORE_LIFECYCLE_LOCK:
+                    GLib.idle_add(lambda: self._toast("⏳ Stopping core service..."))
+                    stopped_ok = graceful_stop_core(skip_delayed_dns_flush=False, stop_systemd_service=True, base_dir=self.base_dir)
+                    if stopped_ok:
+                        self._cached_mihomo_pid = None
+                        self._last_core_running = False
+                        trim_memory()
+                        GLib.idle_add(lambda: self._update_core_status_ui("stopped"))
+                        GLib.idle_add(lambda: self._toast("⏹ Core stopped successfully (Direct mode)"))
+                    else:
+                        actual_running = self._is_core_running()
+                        self._last_core_running = actual_running
+                        real_status = "running" if actual_running else "stopped"
+                        GLib.idle_add(lambda rs=real_status: self._update_core_status_ui(rs))
+                        GLib.idle_add(lambda: self._toast("❌ Failed to stop core cleanly"))
+                        GLib.idle_add(
+                            lambda: CenterMsgBox.show_error(
+                                self,
+                                "未能确认代理核心进程已完全退出，已保留当前系统代理状态，请查看日志排查。\n\n"
+                                "Failed to confirm the proxy core stopped cleanly. System proxy state was preserved; check logs for details.",
+                                title="停止失败 / Stop Failed",
+                            )
+                        )
             finally:
                 self._user_stopping_or_restarting = False
                 self._is_stopping = False

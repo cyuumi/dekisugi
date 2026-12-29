@@ -20,7 +20,7 @@ import urllib.request
 import zipfile
 
 from dekisugi_app.common.constants import APP_VERSION, BASE_DIR, MAIN_SCRIPT, format_http_error, log_app_error
-from dekisugi_app.common.system_linux import _is_core_process_alive, run_user_systemctl
+from dekisugi_app.common.system_linux import CORE_LIFECYCLE_LOCK, _is_core_process_alive, run_user_systemctl
 from dekisugi_app.core.clash_api import _http_request_with_fallback
 from dekisugi_app.core.compat import check_core_cpu_compatibility, detect_core_goamd64, is_cpu_avx2_supported
 from dekisugi_app.core.lifecycle import graceful_stop_core
@@ -965,7 +965,8 @@ class UpdateService:
                     dlg.destroy()
                     if not panel_only and was_running:
                         try:
-                            run_user_systemctl(["start", "dekisugi-core"], check=False)
+                            with CORE_LIFECYCLE_LOCK:
+                                run_user_systemctl(["start", "dekisugi-core"], check=False)
                         except Exception:
                             pass
                     # Shell-free restart passing --restart-wait <pid> BEFORE single-instance lock acquisition

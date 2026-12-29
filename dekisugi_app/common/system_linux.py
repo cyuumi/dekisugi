@@ -16,6 +16,8 @@ from dekisugi_app.common.constants import BASE_DIR, GSETTINGS_IGNORE_HOSTS, NO_P
 
 _STD_TOOL_DIRS = ("/usr/bin", "/bin", "/usr/sbin", "/sbin", "/usr/local/bin")
 _PROXY_BACKUP_LOCK = threading.Lock()
+CORE_LIFECYCLE_LOCK = threading.RLock()
+_SYSTEM_PROXY_LOCK = threading.Lock()
 
 
 def resolve_system_tool(name):
@@ -548,15 +550,16 @@ def run_user_systemctl(args, check=False, capture_output=True, text=True, timeou
 
 def apply_system_proxy_port(proxy_port, base_dir=BASE_DIR):
     """Snapshot any external proxy, then apply GNOME/KDE/Flatpak/systemd manual proxy to 127.0.0.1:<proxy_port>."""
-    try:
-        snapshot_external_system_proxy(base_dir)
-    except Exception as e:
-        log_app_error("apply_system_proxy_port.snapshot", e)
-    cmd_enable = (
-        f'PROXY_PORT="{int(proxy_port)}"\n'
-        f'NO_PROXY_CSV="{NO_PROXY_CSV}"\n'
-        f'GSETTINGS_IGNORE_HOSTS="{GSETTINGS_IGNORE_HOSTS}"\n'
-    ) + r'''
+    with _SYSTEM_PROXY_LOCK:
+        try:
+            snapshot_external_system_proxy(base_dir)
+        except Exception as e:
+            log_app_error("apply_system_proxy_port.snapshot", e)
+        cmd_enable = (
+            f'PROXY_PORT="{int(proxy_port)}"\n'
+            f'NO_PROXY_CSV="{NO_PROXY_CSV}"\n'
+            f'GSETTINGS_IGNORE_HOSTS="{GSETTINGS_IGNORE_HOSTS}"\n'
+        ) + r'''
 if command -v kwriteconfig6 &> /dev/null; then
     KWRITE_CMD="kwriteconfig6"
     if command -v qdbus-qt6 &> /dev/null; then QDBUS_CMD="qdbus-qt6"; else QDBUS_CMD="qdbus6"; fi
@@ -608,10 +611,16 @@ fi
 
 systemctl --user set-environment http_proxy="http://127.0.0.1:$PROXY_PORT" https_proxy="http://127.0.0.1:$PROXY_PORT" all_proxy="socks5://127.0.0.1:$PROXY_PORT" HTTP_PROXY="http://127.0.0.1:$PROXY_PORT" HTTPS_PROXY="http://127.0.0.1:$PROXY_PORT" ALL_PROXY="socks5://127.0.0.1:$PROXY_PORT" no_proxy="$NO_PROXY_CSV" NO_PROXY="$NO_PROXY_CSV" 2>/dev/null || true
 '''
-    try:
-        subprocess.run(["bash", "-c", cmd_enable], check=False)
-    except Exception as e:
-        log_app_error("apply_system_proxy_port", e)
+        try:
+            bash_bin = resolve_system_tool("bash") or "/bin/bash"
+            ok, _, err_s, rc = run_system_command_capture([bash_bin, "-c", cmd_enable], timeout=8.0)
+            if not ok or rc != 0:
+                log_app_error("apply_system_proxy_port", f"ok={ok}, rc={rc}, stderr={(err_s or '').strip()}")
+                return False
+            return True
+        except Exception as e:
+            log_app_error("apply_system_proxy_port", e)
+            return False
 
 
 def _clear_dekisugi_env_only():
@@ -635,17 +644,46 @@ nmcli general reload 2>/dev/null || true
 
 def clear_system_proxy_completely(base_dir=BASE_DIR):
     """Transactionally restore any backed-up external proxy; else clear GNOME/KDE/Flatpak/systemd proxy stacks."""
-    try:
-        restored_ok, had_backup = restore_saved_system_proxy_transactional(base_dir=base_dir)
-        if had_backup and restored_ok:
-            _clear_dekisugi_env_only()
-        else:
-            bash_bin = resolve_system_tool("bash") or "/bin/bash"
-            run_system_command_capture([bash_bin, "-c", STOP_SH], timeout=8.0)
-    except Exception as e:
-        log_app_error("clear_system_proxy_completely", e)
-    for var in ["http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "no_proxy", "NO_PROXY"]:
-        os.environ.pop(var, None)
+    ok = True
+    with _SYSTEM_PROXY_LOCK:
+        try:
+            restored_ok, had_backup = restore_saved_system_proxy_transactional(base_dir=base_dir)
+            if had_backup and restored_ok:
+                _clear_dekisugi_env_only()
+            else:
+                bash_bin = resolve_system_tool("bash") or "/bin/bash"
+                cap_ok, _, err_s, rc = run_system_command_capture([bash_bin, "-c", STOP_SH], timeout=8.0)
+                if not cap_ok or rc != 0:
+                    ok = False
+                    log_app_error("clear_system_proxy_completely", f"ok={cap_ok}, rc={rc}, stderr={(err_s or '').strip()}")
+        except Exception as e:
+            ok = False
+            log_app_error("clear_system_proxy_completely", e)
+        for var in ["http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "no_proxy", "NO_PROXY"]:
+            os.environ.pop(var, None)
+    return ok
+
+
+def diagnose_tun_environment(base_dir=BASE_DIR):
+    """Diagnose why TUN activation failed and return (code, bilingual_message)."""
+    if not os.path.exists("/dev/net/tun"):
+        return (
+            "no_tun_device",
+            "系统缺少 /dev/net/tun 虚拟网卡设备 / Missing /dev/net/tun device",
+        )
+    bin_path = os.path.join(base_dir, "bin", "mihomo")
+    getcap_bin = resolve_system_tool("getcap")
+    if getcap_bin and os.path.exists(bin_path):
+        ok, out_s, _, rc = run_system_command_capture([getcap_bin, bin_path], timeout=2.0)
+        if ok and rc == 0 and "cap_net_admin" not in (out_s or "").lower():
+            return (
+                "missing_capability",
+                "mihomo 缺少 cap_net_admin 权限，请重新授权 TUN / mihomo lacks cap_net_admin capability",
+            )
+    return (
+        "tun_activate_failed",
+        "内核未成功激活 TUN 虚拟网卡，请检查日志 / Core failed to activate TUN interface",
+    )
 
 
 def _flush_linux_dns_caches():

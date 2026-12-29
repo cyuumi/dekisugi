@@ -10,7 +10,7 @@ from dekisugi_app.common.constants import _configure_glibc_allocator
 
 _configure_glibc_allocator()
 
-_HEADLESS_CLI_FLAGS = {"--start", "--start-foreground", "--stop", "--update", "--pull-native"}
+_HEADLESS_CLI_FLAGS = {"--start", "--start-foreground", "--stop", "--cleanup-proxy", "--update", "--pull-native"}
 if __name__ == "__main__":
     _argv = sys.argv[1:]
     if any(flag in _HEADLESS_CLI_FLAGS for flag in _argv):

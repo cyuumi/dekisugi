@@ -9,6 +9,7 @@ import urllib.error
 
 from dekisugi_app.common.constants import BASE_DIR, log_app_error
 from dekisugi_app.common.system_linux import (
+    CORE_LIFECYCLE_LOCK,
     _is_core_process_alive,
     apply_system_proxy_port,
     run_user_systemctl,
@@ -358,64 +359,69 @@ def reload_core_config_file(config_path, base_dir=BASE_DIR, timeout=15):
 
 def _apply_or_restart_core(base_dir, base_path, has_eff, runtime_path, controller_changed, secret_changed, mixed_port_changed, skip_live_reload=False):
     """Apply updated runtime.yaml to running core via hot-reload or systemd/daemon restart."""
-    if skip_live_reload or not _is_core_process_alive():
+    if skip_live_reload:
         return True, "", False
 
-    needs_restart = bool(controller_changed or secret_changed)
-    if needs_restart:
-        if _restart_core_via_systemd(base_dir):
-            return True, "", True
-        return False, "配置已保存，但重启核心失败。\nOverride saved, but restarting core failed.", True
+    with CORE_LIFECYCLE_LOCK:
+        if not _is_core_process_alive():
+            return True, "", False
 
-    reload_target = runtime_path if (has_eff and os.path.exists(runtime_path)) else base_path
-    ok, reload_err = reload_core_config_file(reload_target, base_dir=base_dir, timeout=15)
-    if not ok:
-        low_err = (reload_err or "").lower()
-        if "401" in low_err or "unauthorized" in low_err:
+        needs_restart = bool(controller_changed or secret_changed)
+        if needs_restart:
             if _restart_core_via_systemd(base_dir):
                 return True, "", True
             return False, "配置已保存，但重启核心失败。\nOverride saved, but restarting core failed.", True
-        return False, f"配置已保存，但热重载失败：\nOverride saved, but hot reload failed:\n\n{reload_err}", False
 
-    if mixed_port_changed:
-        try:
-            eff_raw = open(reload_target, "r", encoding="utf-8").read() if os.path.exists(reload_target) else ""
-            tun_on = is_tun_enabled_in_yaml(eff_raw, default=False)
-            if not tun_on:
-                live_tun = _query_live_tun_state(
-                    int((re.search(r"(\d+)$", extract_external_controller_from_yaml(eff_raw) or "9090") or ["", "9090"])[1]),
-                    timeout=0.3,
-                )
-                tun_on = bool(live_tun) if live_tun is not None else False
-            if not tun_on:
-                new_mixed = _extract_top_level_int_scalar(eff_raw, "mixed-port")
-                if new_mixed <= 0:
-                    new_mixed = _extract_top_level_int_scalar(eff_raw, "port")
-                if new_mixed > 0:
-                    apply_system_proxy_port(new_mixed)
-        except Exception as ex:
-            log_app_error("override_apply_system_proxy", ex)
-    return True, "", False
+        reload_target = runtime_path if (has_eff and os.path.exists(runtime_path)) else base_path
+        ok, reload_err = reload_core_config_file(reload_target, base_dir=base_dir, timeout=15)
+        if not ok:
+            low_err = (reload_err or "").lower()
+            if "401" in low_err or "unauthorized" in low_err:
+                if _restart_core_via_systemd(base_dir):
+                    return True, "", True
+                return False, "配置已保存，但重启核心失败。\nOverride saved, but restarting core failed.", True
+            return False, f"配置已保存，但热重载失败：\nOverride saved, but hot reload failed:\n\n{reload_err}", False
+
+        if mixed_port_changed:
+            try:
+                eff_raw = open(reload_target, "r", encoding="utf-8").read() if os.path.exists(reload_target) else ""
+                tun_on = is_tun_enabled_in_yaml(eff_raw, default=False)
+                if not tun_on:
+                    live_tun = _query_live_tun_state(
+                        int((re.search(r"(\d+)$", extract_external_controller_from_yaml(eff_raw) or "9090") or ["", "9090"])[1]),
+                        timeout=0.3,
+                    )
+                    tun_on = bool(live_tun) if live_tun is not None else False
+                if not tun_on:
+                    new_mixed = _extract_top_level_int_scalar(eff_raw, "mixed-port")
+                    if new_mixed <= 0:
+                        new_mixed = _extract_top_level_int_scalar(eff_raw, "port")
+                    if new_mixed > 0:
+                        apply_system_proxy_port(new_mixed)
+            except Exception as ex:
+                log_app_error("override_apply_system_proxy", ex)
+        return True, "", False
 
 
 def _restart_core_via_systemd(base_dir):
     if os.path.normpath(os.path.abspath(base_dir)) != os.path.normpath(os.path.abspath(BASE_DIR)):
         return False
-    try:
-        cfg_dir = os.path.join(base_dir, "config")
-        stamp = os.path.join(cfg_dir, ".last_intentional_stop")
-        tmp = stamp + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(f"{time.time():.6f}\n")
-        os.replace(tmp, stamp)
-    except Exception:
-        pass
-    try:
-        run_user_systemctl(["restart", "dekisugi-core"], check=True, timeout=15)
-        return True
-    except Exception as ex:
-        log_app_error("overrides._restart_core_via_systemd", ex)
-        return False
+    with CORE_LIFECYCLE_LOCK:
+        try:
+            cfg_dir = os.path.join(base_dir, "config")
+            stamp = os.path.join(cfg_dir, ".last_intentional_stop")
+            tmp = stamp + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(f"{time.time():.6f}\n")
+            os.replace(tmp, stamp)
+        except Exception:
+            pass
+        try:
+            run_user_systemctl(["restart", "dekisugi-core"], check=True, timeout=15)
+            return True
+        except Exception as ex:
+            log_app_error("overrides._restart_core_via_systemd", ex)
+            return False
 
 
 def persist_parts_and_apply(part_names, new_contents, base_dir=BASE_DIR, skip_live_reload=False):
