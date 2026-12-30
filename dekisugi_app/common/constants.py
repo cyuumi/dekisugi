@@ -490,7 +490,7 @@ fi
 
 echo "Mihomo 内核正在拉起 ($CONFIG_FILE)..."
 READY_PORT="__PROXY_PORT__"
-if [ -n "${NOTIFY_SOCKET:-}" ] && command -v systemd-notify &>/dev/null; then
+if [ -n "${NOTIFY_SOCKET:-}" ] || [ "$TUN_STATUS" = "true" ]; then
     (
         for _i in $(seq 1 40); do
             if ! kill -0 $$ 2>/dev/null; then
@@ -501,7 +501,27 @@ if [ -n "${NOTIFY_SOCKET:-}" ] && command -v systemd-notify &>/dev/null; then
             fi
             sleep 0.1
         done
-        systemd-notify --ready 2>/dev/null || true
+        if [ "$TUN_STATUS" = "true" ]; then
+            sleep 0.35
+            if command -v resolvectl &>/dev/null; then
+                resolvectl flush-caches 2>/dev/null || true
+            elif command -v systemd-resolve &>/dev/null; then
+                systemd-resolve --flush-caches 2>/dev/null || true
+            fi
+        fi
+        if [ -n "${NOTIFY_SOCKET:-}" ] && command -v systemd-notify &>/dev/null; then
+            systemd-notify --ready 2>/dev/null || true
+        fi
+        if [ "$TUN_STATUS" = "true" ]; then
+            sleep 1.0
+            if kill -0 $$ 2>/dev/null; then
+                if command -v resolvectl &>/dev/null; then
+                    resolvectl flush-caches 2>/dev/null || true
+                elif command -v systemd-resolve &>/dev/null; then
+                    systemd-resolve --flush-caches 2>/dev/null || true
+                fi
+            fi
+        fi
     ) </dev/null >/dev/null 2>&1 &
 fi
 # 为保证 TUN 模式能以普通用户身份启动，必须提前为 mihomo 设置过 setcap

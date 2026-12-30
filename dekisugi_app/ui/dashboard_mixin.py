@@ -282,22 +282,30 @@ class DashboardMixin:
                     pass
             if hasattr(self, "refresh_custom_nodes_entry_state"):
                 self.refresh_custom_nodes_entry_state()
+            self._sync_all_system_toggles()
         except Exception as e:
             log_app_error("_sync_all_files_from_disk", e)
 
 
     def _sync_all_system_toggles(self):
-        """Probe physical TUN state and autostart state without mutating system config."""
+        """Probe physical TUN state, capability readiness, and autostart state without mutating system config."""
         def _probe():
             try:
-                live_tun = _query_live_tun_state(get_configured_controller_port(self.base_dir), timeout=0.3) if self._is_core_running() else None
+                live_tun = _query_live_tun_state(get_configured_controller_port(self.base_dir), timeout=0.6, base_dir=self.base_dir) if self._is_core_running() else None
                 real_tun = live_tun if live_tun is not None else _is_tun_enabled_in_active_yaml(self.base_dir)
+                cap_ready = self._is_tun_ready()
                 real_auto = self._is_autostart_enabled()
                 real_portal = self._is_portal_disabled()
                 def _apply():
                     if not getattr(self, "_tun_busy", False):
-                        self.settings["TunMode"] = real_tun
-                        self._safe_sync_tun_switches(real_tun)
+                        self.settings["TunMode"] = bool(real_tun)
+                        if hasattr(self, "gm_tun_switch") and self.gm_tun_switch:
+                            self.gm_tun_switch.set_sensitive(bool(cap_ready))
+                            if hasattr(self.gm_tun_switch, "_card") and self.gm_tun_switch._card:
+                                self.gm_tun_switch._card.set_sensitive(bool(cap_ready))
+                            if hasattr(self.gm_tun_switch, "_hint") and self.gm_tun_switch._hint:
+                                self.gm_tun_switch._hint.set_visible(not cap_ready)
+                        self._safe_sync_tun_switches(bool(real_tun), gm_active=bool(real_tun and cap_ready))
                     if not getattr(self, "_autostart_busy", False):
                         self._safe_sync_autostart_switches(real_auto)
                     if not getattr(self, "_portal_busy", False):
@@ -1534,6 +1542,7 @@ class DashboardMixin:
 
         def monitor_worker():
             last_trim_ts = time.monotonic()
+            last_toggle_sync_ts = time.monotonic()
             while getattr(self, '_core_monitor_active', True):
                 visible = bool(getattr(self, "_win_is_visible", False) or getattr(self, "is_game_mode", False))
                 wait_sec = 2.5 if visible else 8.0
@@ -1610,8 +1619,13 @@ class DashboardMixin:
                     new_status = "running" if running else "stopped"
                     if new_status != getattr(self, '_core_status', ''):
                         GLib.idle_add(lambda ns=new_status: self._update_core_status_ui(ns))
+                        self._sync_all_system_toggles()
+                        last_toggle_sync_ts = now_ts
                     elif visible:
                         self._schedule_live_metrics_refresh(running)
+                        if (now_ts - last_toggle_sync_ts) >= 3.0:
+                            self._sync_all_system_toggles()
+                            last_toggle_sync_ts = now_ts
                 except Exception:
                     pass
 
@@ -1835,12 +1849,12 @@ class DashboardMixin:
         threading.Thread(target=run, daemon=True).start()
 
 
-    def _safe_sync_tun_switches(self, is_active):
+    def _safe_sync_tun_switches(self, is_active, gm_active=None):
         self._tun_updating = True
         if hasattr(self, 'tun_switch') and self.tun_switch:
-            self.tun_switch.set_active(is_active)
+            self.tun_switch.set_active(bool(is_active))
         if hasattr(self, 'gm_tun_switch') and self.gm_tun_switch:
-            self.gm_tun_switch.set_active(is_active)
+            self.gm_tun_switch.set_active(bool(is_active if gm_active is None else gm_active))
         self._tun_updating = False
 
 

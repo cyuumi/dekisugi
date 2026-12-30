@@ -534,6 +534,7 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
         def _bg_metrics():
             try:
                 self._schedule_live_metrics_refresh(self._is_core_running())
+                self._sync_all_system_toggles()
                 if not self.is_game_mode:
                     GLib.idle_add(self._init_steam_shortcuts_watcher)
                     in_gm = self._is_in_gamemode()

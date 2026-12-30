@@ -122,9 +122,9 @@ def _http_request_with_fallback(url, use_proxy_first=False, proxy_port=7890, hea
     raise RuntimeError("Empty response")
 
 
-def _query_live_tun_state(ctrl_port, timeout=0.3):
+def _query_live_tun_state(ctrl_port, timeout=0.5, base_dir=None):
     try:
-        with _controller_urlopen(f"http://127.0.0.1:{ctrl_port}/configs", method="GET", timeout=timeout) as resp:
+        with _controller_urlopen(f"http://127.0.0.1:{ctrl_port}/configs", method="GET", timeout=timeout, base_dir=base_dir) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="ignore") or "{}")
             tun = data.get("tun")
             if isinstance(tun, dict) and "enable" in tun:

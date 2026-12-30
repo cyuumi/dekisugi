@@ -1141,6 +1141,44 @@ class TestSecurityHardening(unittest.TestCase):
         self.assertIn("Update archive is missing", str(ctx_miss.exception))
         self.assertIn("更新包文件缺失", str(ctx_miss.exception))
 
+    def test_gamemode_toggle_sync_and_start_sh_tun_dns_flush(self):
+        from dekisugi_app.core import clash_api
+
+        # START_SH must remain valid bash and flush resolved caches after TUN startup
+        start_sh = constants.START_SH
+        sh_tmp = os.path.join(self.tmp, "start_check.sh")
+        with open(sh_tmp, "w", encoding="utf-8", newline="\n") as f:
+            f.write(start_sh)
+        res = subprocess.run(["bash", "-n", sh_tmp], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn('if [ "$TUN_STATUS" = "true" ]; then', start_sh)
+        self.assertIn("resolvectl flush-caches", start_sh)
+
+        # _query_live_tun_state must forward base_dir to _controller_urlopen
+        class _FakeResp:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read(self):
+                return b'{"tun": {"enable": true}}'
+
+        with mock.patch.object(clash_api, "_controller_urlopen", return_value=_FakeResp()) as mock_open:
+            self.assertTrue(clash_api._query_live_tun_state(9090, timeout=0.6, base_dir="/tmp/x"))
+            mock_open.assert_called_once_with(
+                "http://127.0.0.1:9090/configs", method="GET", timeout=0.6, base_dir="/tmp/x"
+            )
+
+        # Verify Desktop/GameMode bidirectional toggle sync hooks
+        with open(os.path.join(REPO_ROOT, "dekisugi_app", "ui", "dashboard_mixin.py"), "r", encoding="utf-8") as f:
+            dash_src = f.read()
+        with open(os.path.join(REPO_ROOT, "dekisugi_app", "ui", "window.py"), "r", encoding="utf-8") as f:
+            win_src = f.read()
+        self.assertIn("self._sync_all_system_toggles()", dash_src.split("def _sync_all_files_from_disk", 1)[1].split("def _sync_all_system_toggles", 1)[0])
+        self.assertIn("self._sync_all_system_toggles()", win_src.split("def _on_win_map_event", 1)[1].split("def _on_win_unmap_event", 1)[0])
+        self.assertIn("last_toggle_sync_ts", dash_src.split("def _start_core_status_monitor", 1)[1].split("def _periodic_check_core_status", 1)[0])
+        self.assertIn("gm_active=bool(real_tun and cap_ready)", dash_src)
+
 
 if __name__ == "__main__":
     unittest.main()
