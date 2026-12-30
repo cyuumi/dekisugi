@@ -333,6 +333,7 @@ def draw_vector_badge(cr, icon_type, size=44):
         "error": ("#F8EBEB", "#E5D0D0", "#A33D4F"),
         "question": ("#EEF2F6", "#D5DFE8", "#465463"),
         "info": ("#EBF3EE", "#D2E4D8", "#348A5D"),
+        "update": ("#F5ECEE", "#E4CFD4", "#923D4D"),
     }
     bg_hex, border_hex, fg_hex = styles.get(icon_type or "info", styles["info"])
     scale = size / 44.0
@@ -392,6 +393,18 @@ def draw_vector_badge(cr, icon_type, size=44):
         cr.stroke()
         cr.move_to(cx, 12.5)
         cr.line_to(cx, 20.0)
+        cr.stroke()
+    elif icon_type == "update":
+        cr.set_line_width(1.2)
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        cr.move_to(23.5, 11.5)
+        cr.line_to(15.5, 23.0)
+        cr.line_to(21.5, 23.0)
+        cr.line_to(20.0, 32.5)
+        cr.line_to(28.5, 20.5)
+        cr.line_to(22.5, 20.5)
+        cr.close_path()
+        cr.fill_preserve()
         cr.stroke()
     else:  # info / success checkmark
         cr.set_line_width(2.2)

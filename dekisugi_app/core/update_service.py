@@ -98,6 +98,82 @@ def _strip_archive_exts(name):
     return os.path.splitext(name or "")[0]
 
 
+_PROVENANCE_SPLIT_RE = re.compile(
+    r"(?:(?:^|\n)[ \t]*---+[ \t]*\n+[ \t\n]*|(?<=\n)|^)#{1,6}[ \t]*Open-Source Build Provenance\b.*",
+    re.IGNORECASE | re.DOTALL,
+)
+_MD_LINK_RE = re.compile(r"\[([^\[\]]+)\]\([^)\s]+(?:\s+\"[^\"]*\")?\)")
+_MD_INLINE_RE = re.compile(r"\*\*(.+?)\*\*|`([^`]+)`")
+_MD_CODE_RE = re.compile(r"`([^`]+)`")
+_MD_HEADING_RE = re.compile(r"^#{1,6}[ \t]+(.*)$")
+_MD_BULLET_RE = re.compile(r"^([ \t]*)[-*•][ \t]+(.*)$")
+_MD_QUOTE_RE = re.compile(r"^>[ \t]?(.*)$")
+
+
+def extract_display_changelog(raw_notes):
+    """Normalize line endings and strip trailing build provenance checksum tables."""
+    text = (raw_notes or "").replace("\r\n", "\n").replace("\r", "\n")
+    text = _PROVENANCE_SPLIT_RE.sub("", text).strip()
+    if not text:
+        return "- 问题修复与稳定性提升 / Bug fixes and stability improvements."
+    return text
+
+
+def parse_changelog_inline(text):
+    """Unwrap Markdown links and tokenize **bold** and `code` spans cleanly."""
+    cleaned = _MD_LINK_RE.sub(r"\1", text or "")
+    runs = []
+    pos = 0
+    for m in _MD_INLINE_RE.finditer(cleaned):
+        if m.start() > pos:
+            runs.append(("text", cleaned[pos : m.start()]))
+        if m.group(1) is not None:
+            inner = m.group(1)
+            ipos = 0
+            for cm in _MD_CODE_RE.finditer(inner):
+                if cm.start() > ipos:
+                    runs.append(("bold", inner[ipos : cm.start()]))
+                runs.append(("bold_code", cm.group(1)))
+                ipos = cm.end()
+            if ipos < len(inner):
+                runs.append(("bold", inner[ipos:]))
+        else:
+            runs.append(("code", m.group(2)))
+        pos = m.end()
+    if pos < len(cleaned):
+        runs.append(("text", cleaned[pos:]))
+    return runs
+
+
+def parse_changelog_blocks(raw_notes):
+    """Parse release notes into structured (block_type, level, inline_runs) tuples."""
+    text = extract_display_changelog(raw_notes)
+    blocks = []
+    for raw_line in text.split("\n"):
+        if not raw_line.strip():
+            if blocks and blocks[-1][0] != "blank":
+                blocks.append(("blank", 0, []))
+            continue
+        hm = _MD_HEADING_RE.match(raw_line.strip())
+        if hm:
+            blocks.append(("heading", len(raw_line.lstrip()) - len(raw_line.lstrip().lstrip("#")), parse_changelog_inline(hm.group(1).strip())))
+            continue
+        bm = _MD_BULLET_RE.match(raw_line)
+        if bm:
+            indent_len = len(bm.group(1).replace("\t", "  "))
+            level = 1 if indent_len >= 2 else 0
+            blocks.append(("bullet", level, parse_changelog_inline(bm.group(2).strip())))
+            continue
+        qm = _MD_QUOTE_RE.match(raw_line.lstrip())
+        if qm:
+            blocks.append(("quote", 0, parse_changelog_inline(qm.group(1).strip())))
+            continue
+        blocks.append(("paragraph", 0, parse_changelog_inline(raw_line.strip())))
+    while blocks and blocks[-1][0] == "blank":
+        blocks.pop()
+    return blocks
+
+
 class UpdateService:
     """In-app self-updater with multi-arch (amd64 / amd64-compatible / arm64) selection, SHA-256 Fail-Closed, and atomic rollback."""
 
@@ -793,6 +869,77 @@ class UpdateService:
 
         threading.Thread(target=worker, daemon=True).start()
 
+    @staticmethod
+    def _populate_changelog_buffer(buf, raw_notes):
+        from dekisugi_app.ui.gtk_compat import Pango
+
+        buf.set_text("")
+        tt = buf.get_tag_table()
+        tag_defs = {
+            "h_first": {"weight": Pango.Weight.BOLD, "foreground": "#923D4D", "scale": 1.06, "pixels_above_lines": 0, "pixels_below_lines": 4},
+            "h_section": {"weight": Pango.Weight.BOLD, "foreground": "#923D4D", "scale": 1.06, "pixels_above_lines": 10, "pixels_below_lines": 4},
+            "bullet0": {"left_margin": 16, "indent": -12, "pixels_above_lines": 2, "pixels_below_lines": 4},
+            "bullet1": {"left_margin": 30, "indent": -12, "pixels_above_lines": 1, "pixels_below_lines": 3},
+            "bullet_mark": {"foreground": "#923D4D", "weight": Pango.Weight.BOLD},
+            "bold": {"weight": Pango.Weight.BOLD, "foreground": "#201C30"},
+            "code": {"family": "Monospace", "scale": 0.90, "foreground": "#6E3342", "background": "#ECE8DF"},
+            "bold_code": {"family": "Monospace", "scale": 0.90, "weight": Pango.Weight.BOLD, "foreground": "#6E3342", "background": "#ECE8DF"},
+            "quote": {"left_margin": 14, "foreground": "#6E747C", "style": Pango.Style.ITALIC},
+            "para": {"pixels_above_lines": 2, "pixels_below_lines": 4},
+        }
+        tags = {}
+        for name, props in tag_defs.items():
+            tag = tt.lookup(name)
+            if tag is None:
+                tag = buf.create_tag(name, **props)
+            tags[name] = tag
+
+        blocks = parse_changelog_blocks(raw_notes)
+        seen_heading = False
+        rendered_any = False
+
+        def _insert_runs(runs, base_tag=None):
+            for kind, seg in runs:
+                if not seg:
+                    continue
+                if kind == "text":
+                    buf.insert_with_tags(buf.get_end_iter(), seg, base_tag) if base_tag else buf.insert(buf.get_end_iter(), seg)
+                else:
+                    inline_tag = tags.get(kind)
+                    if base_tag and inline_tag:
+                        buf.insert_with_tags(buf.get_end_iter(), seg, base_tag, inline_tag)
+                    elif inline_tag:
+                        buf.insert_with_tags(buf.get_end_iter(), seg, inline_tag)
+                    elif base_tag:
+                        buf.insert_with_tags(buf.get_end_iter(), seg, base_tag)
+                    else:
+                        buf.insert(buf.get_end_iter(), seg)
+
+        for idx, (btype, level, runs) in enumerate(blocks):
+            if btype == "blank":
+                # Headings already carry top spacing; skip redundant blank lines before them
+                if idx + 1 < len(blocks) and blocks[idx + 1][0] == "heading":
+                    continue
+                if rendered_any:
+                    buf.insert(buf.get_end_iter(), "\n")
+                continue
+            if rendered_any:
+                buf.insert(buf.get_end_iter(), "\n")
+            if btype == "heading":
+                htag = tags["h_section"] if seen_heading else tags["h_first"]
+                seen_heading = True
+                _insert_runs(runs, htag)
+            elif btype == "bullet":
+                btag = tags["bullet1"] if level >= 1 else tags["bullet0"]
+                prefix = "◦ " if level >= 1 else "• "
+                buf.insert_with_tags(buf.get_end_iter(), prefix, btag, tags["bullet_mark"])
+                _insert_runs(runs, btag)
+            elif btype == "quote":
+                _insert_runs(runs, tags["quote"])
+            else:
+                _insert_runs(runs, tags["para"])
+            rendered_any = True
+
     @classmethod
     def _show_changelog_dialog(
         cls,
@@ -810,39 +957,52 @@ class UpdateService:
         host_arch="amd64",
     ):
         from dekisugi_app.ui.dialogs import _make_bilingual_dialog_btn, attach_dialog_to_parent, draw_vector_badge
-        from dekisugi_app.ui.gtk_compat import Gtk
+        from dekisugi_app.ui.gtk_compat import Gtk, Pango
 
         dlg = Gtk.Dialog(title=f"发现新版本 / New Version {remote_ver}", modal=True)
         dlg.get_style_context().add_class("msgbox-dialog")
         attach_dialog_to_parent(dlg, win)
-        dlg.set_default_size(500, 380 if can_panel else 340)
+        dlg.set_default_size(520, 496 if can_panel else 456)
+        dlg.set_resizable(False)
 
         ca = dlg.get_content_area()
-        ca.set_spacing(10)
+        ca.set_spacing(0)
         top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        top.set_margin_start(20); top.set_margin_end(20); top.set_margin_top(16)
+        top.get_style_context().add_class("update-header-box")
         badge = Gtk.DrawingArea()
         badge.set_size_request(44, 44)
-        badge.connect("draw", lambda _w, cr: draw_vector_badge(cr, "info", 44))
+        badge.connect("draw", lambda _w, cr: draw_vector_badge(cr, "update", 44))
         top.pack_start(badge, False, False, 0)
 
         hdr = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        hdr.set_valign(Gtk.Align.CENTER)
         arch_tag = "ARM64 (aarch64)" if host_arch == "arm64" else ("Standard (AVX2)" if avx2 else "Compatible (v1)")
-        l1 = Gtk.Label(label=f"发现新版本 {remote_ver} (当前 {APP_VERSION}) / New Version {remote_ver}")
+        l1 = Gtk.Label(label=f"发现新版本 / New Version {remote_ver}")
         l1.get_style_context().add_class("msgbox-body-title")
         l1.set_xalign(0.0)
-        l2 = Gtk.Label(label=f"目标架构 / Target Package: {arch_tag} · {panel_name if can_panel else asset_name}")
+        l2 = Gtk.Label(label=f"当前版本 / Installed: {APP_VERSION}  ·  {arch_tag}")
         l2.get_style_context().add_class("msgbox-body-desc")
         l2.set_xalign(0.0)
+        l2.set_ellipsize(Pango.EllipsizeMode.END)
         hdr.pack_start(l1, False, False, 0)
         hdr.pack_start(l2, False, False, 0)
         top.pack_start(hdr, True, True, 0)
         ca.pack_start(top, False, False, 0)
 
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        body.set_margin_start(20)
+        body.set_margin_end(20)
+        body.set_margin_top(12)
+        body.set_margin_bottom(12)
+
+        lbl_notes = Gtk.Label(label="更新日志 / Release Notes:")
+        lbl_notes.get_style_context().add_class("update-notes-label")
+        lbl_notes.set_xalign(0.0)
+        body.pack_start(lbl_notes, False, False, 0)
+
         mode_var = {"mode": UpdateInstallMode.PANEL_ONLY if can_panel else UpdateInstallMode.FULL_BUNDLE}
         if can_panel:
             opt_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-            opt_box.set_margin_start(20); opt_box.set_margin_end(20)
             rb_panel = Gtk.RadioButton.new_with_label(
                 None, f"仅更新面板（不断网，推荐） / Panel Only ({panel_name})"
             )
@@ -855,17 +1015,35 @@ class UpdateService:
                 )
                 rb_full.connect("toggled", lambda b: mode_var.__setitem__("mode", UpdateInstallMode.FULL_BUNDLE) if b.get_active() else None)
                 opt_box.pack_start(rb_full, False, False, 0)
-            ca.pack_start(opt_box, False, False, 0)
+            body.pack_start(opt_box, False, False, 0)
 
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        card.get_style_context().add_class("update-changelog-card")
         sw = Gtk.ScrolledWindow()
-        sw.set_margin_start(20); sw.set_margin_end(20); sw.set_margin_bottom(8)
+        sw.get_style_context().add_class("update-changelog-scroll")
+        sw.set_shadow_type(Gtk.ShadowType.NONE)
+        sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        sw.set_margin_start(4)
+        sw.set_margin_end(4)
+        sw.set_margin_top(4)
+        sw.set_margin_bottom(4)
         sw.set_vexpand(True)
+        sw.set_hexpand(True)
         tv = Gtk.TextView()
+        tv.get_style_context().add_class("update-changelog-view")
         tv.set_editable(False)
+        tv.set_cursor_visible(False)
         tv.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
-        tv.get_buffer().set_text(notes)
+        tv.set_left_margin(10)
+        tv.set_right_margin(10)
+        tv.set_top_margin(6)
+        tv.set_bottom_margin(6)
+        tv.set_pixels_inside_wrap(2)
+        cls._populate_changelog_buffer(tv.get_buffer(), notes)
         sw.add(tv)
-        ca.pack_start(sw, True, True, 0)
+        card.pack_start(sw, True, True, 0)
+        body.pack_start(card, True, True, 0)
+        ca.pack_start(body, True, True, 0)
 
         footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         footer.get_style_context().add_class("msgbox-footer")
@@ -885,6 +1063,7 @@ class UpdateService:
         footer.pack_start(btn_now, False, False, 0)
         ca.pack_start(footer, False, False, 0)
         dlg.show_all()
+        btn_now.grab_focus()
         dlg.run()
         dlg.destroy()
 

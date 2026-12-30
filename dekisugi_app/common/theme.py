@@ -1493,6 +1493,30 @@ dialog.msgbox-dialog, .msgbox-dialog {
     font-size: 12px;
     color: #7A828A;
 }
+.update-header-box {
+    border-bottom: 1px solid #D8D4C8;
+    padding: 14px 20px 12px 20px;
+}
+.update-notes-label {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #22272D;
+}
+.update-changelog-card {
+    background-color: #FAF8F5;
+    border: 1px solid #D8D4C8;
+    border-radius: 8px;
+}
+.update-changelog-scroll {
+    background-color: transparent;
+    border: none;
+}
+.update-changelog-view,
+.update-changelog-view text {
+    background-color: transparent;
+    color: #2D3138;
+    font-size: 12.5px;
+}
 .msgbox-footer {
     background-color: transparent;
     border-top: 1px solid #D8D4C8;
@@ -3346,6 +3370,30 @@ dialog.msgbox-dialog, .msgbox-dialog, dialog.msgbox-dialog .dialog-vbox {
 .msgbox-body-desc {
     font-size: 12px;
     color: #7A828A;
+}
+.update-header-box {
+    border-bottom: 1px solid #D8D4C8;
+    padding: 14px 20px 12px 20px;
+}
+.update-notes-label {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #22272D;
+}
+.update-changelog-card {
+    background-color: #FAF8F5;
+    border: 1px solid #D8D4C8;
+    border-radius: 8px;
+}
+.update-changelog-scroll {
+    background-color: transparent;
+    border: none;
+}
+.update-changelog-view,
+.update-changelog-view text {
+    background-color: transparent;
+    color: #2D3138;
+    font-size: 12.5px;
 }
 .msgbox-footer {
     background-color: transparent;

@@ -989,6 +989,57 @@ class TestSecurityHardening(unittest.TestCase):
             self.assertIn("arm64", compat.build_core_incompatible_error_message(bad_x86))
             self.assertIn("amd64", compat.build_core_incompatible_dialog_message(bad_x86))
 
+    def test_changelog_markdown_extraction_and_parsing(self):
+        self.assertIn("Bug fixes", update_service.extract_display_changelog("   \r\n  "))
+
+        raw = (
+            "### Added / 新增\r\n"
+            "- **支持 `ARM64` 包**：详见 [`README.md`](README.md)。\r\n"
+            "  - 次级条目 `em_aarch64`\r\n"
+            "\r\n"
+            "---\r\n"
+            "\r\n"
+            "### Open-Source Build Provenance & Checksums\r\n"
+            "| Artifact | SHA-256 |\r\n"
+            "| --- | --- |\r\n"
+            "| foo | deadbeef |\r\n"
+        )
+        cleaned = update_service.extract_display_changelog(raw)
+        self.assertNotIn("Provenance", cleaned)
+        self.assertNotIn("deadbeef", cleaned)
+        self.assertIn("### Added / 新增", cleaned)
+
+        standalone = "### Open-Source Build Provenance & Checksums\n| a | b |\n"
+        self.assertIn("Bug fixes", update_service.extract_display_changelog(standalone))
+
+        blocks = update_service.parse_changelog_blocks(raw)
+        self.assertEqual(blocks[0][0], "heading")
+        self.assertEqual(blocks[0][2], [("text", "Added / 新增")])
+        self.assertEqual(blocks[1][0], "bullet")
+        self.assertEqual(blocks[1][1], 0)
+        self.assertEqual(
+            blocks[1][2],
+            [
+                ("bold", "支持 "),
+                ("bold_code", "ARM64"),
+                ("bold", " 包"),
+                ("text", "：详见 "),
+                ("code", "README.md"),
+                ("text", "。"),
+            ],
+        )
+        self.assertEqual(blocks[2][0], "bullet")
+        self.assertEqual(blocks[2][1], 1)
+        self.assertEqual(
+            blocks[2][2],
+            [("text", "次级条目 "), ("code", "em_aarch64")],
+        )
+        for _bt, _lvl, runs in blocks:
+            for _kind, seg in runs:
+                self.assertNotIn("**", seg)
+                self.assertNotIn("`", seg)
+                self.assertNotIn("](README.md)", seg)
+
 
 if __name__ == "__main__":
     unittest.main()

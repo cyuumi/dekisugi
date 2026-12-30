@@ -9,30 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.0.1] - 2026-12-30
 
-### Added
-- **Linux ARM64 (`aarch64`) release packaging & architecture-aware updater**:
-  - Added `dekisugi-linux-arm64-<ver>.tar.gz` (+ `.sha256`) bundling verified `mihomo-linux-arm64-<tag>.gz` with `EM_AARCH64` ELF header verification and host-runner `mihomo -t` config validation when cross-packaging on x86_64. Releases now ship 3 full archives (`amd64`, `amd64-compatible`, `arm64`) with no separate `_panel` tarball.
-  - Added `get_host_arch_tag()` and `detect_elf_machine()` in `dekisugi_app/core/compat.py` (skipping x86 AVX2 checks on ARM64 and surfacing explicit `arch_mismatch` errors when a wrong-arch binary is present), and updated `UpdateService` to filter release assets strictly by host architecture so ARM64 hosts never fall back to `amd64-compatible` and x86_64 hosts never pick `arm64`.
-- **System permission revocation (`Advanced` UI + `--revoke-permissions` CLI)**:
-  - Split the Desktop `Advanced` bottom-right card into **Network & Permissions** (`网络与权限维护`), separating 1-click amber **Repair Network** (no confirm) on top from dark-red **Revoke System Auth** (secondary confirm dialog) on the bottom with a 1px divider.
-  - Added headless `python3 dekisugi.py --revoke-permissions` to turn off TUN mode, switch back to System Proxy, run `setcap -r bin/mihomo`, and remove `/etc/polkit-1/rules.d/99-dekisugi-{resolved,nm-reload}.rules` and `/etc/NetworkManager/conf.d/99-dekisugi-connectivity.conf`.
-  - Documented permission revocation/uninstall steps, the ARM64 release variant, and how to launch proxy-unaware apps/CLIs under System Proxy mode in bilingual `README.md`, alongside refreshed sanitized screenshots.
+### Added / 新增
+- **Linux ARM64（`aarch64`）发行包与跨架构自更新支持**：新增 `dekisugi-linux-arm64-<ver>.tar.gz`（与 `amd64`、`amd64-compatible` 组成三包发布，取消独立 `_panel` 包）；内置 `EM_AARCH64` ELF 校验与按架构筛选更新包，避免 ARM64 设备误选 `amd64-compatible`。
+- **一键撤销系统授权（高级页 + 无头 CLI）**：桌面「高级」页右下角拆分为**网络与权限维护**卡片（上方琥珀色「一键修复网络」+ 下方深红色「撤销系统授权」二次确认），并新增 `python3 dekisugi.py --revoke-permissions`；撤销时自动关闭 TUN 切回系统代理，回收 `bin/mihomo` 的 `setcap` 能力并清理单用户 polkit / NetworkManager 规则。
 
-### Changed
-- **Gamescope-gated Steam GameMode integration & Advanced card**:
-  - Added pure-stdlib `is_gamescope_session_supported()` in `dekisugi_app/steam/vdf_shortcuts.py`: auto-registration into Steam now runs only on Gamescope-session hosts (SteamOS/Bazzite, etc.), never touching Steam on standard Ubuntu/Debian desktops.
-  - Removed the `btn_nav_gamemode` entry from the left navigation rail in `window.py` and added a **Steam GameMode** (`游戏模式入库`) card with a single dynamic full-width **Add to GameMode / Remove from GameMode** button below **Ports & Controller** in the Desktop `Advanced` tab (shown only on Gamescope-session hosts with Steam userdata), evenly distributed the **Ports & Controller** vertical row spacing, and added real-time `shortcuts.vdf` `Gio.FileMonitor` watching (plus window map refresh) so status updates automatically.
-  - Added `_remove_shortcut_from_vdf()` and `_shutdown_steam_client_gracefully()` (direct `SIGTERM` to Valve's `steam.pid`/`steam.pipe` master PID, never spawning `steam -shutdown`) with secondary confirmation to remove Dekisugi shortcuts and their 5 grid PNGs cleanly without losing other non-Steam entries, and guarded `_register_in_steam_sync()` against duplicates.
-  - Ensured every Steam launch (Desktop Steam, Big Picture, or Gamescope) opens GameMode UI independently without killing the Desktop tray panel (`_is_steam_launched_env()`, `--gamemode` in `LaunchOptions`, `DEKISUGI_FORCE_GAMEMODE=1` separated from `DEKISUGI_TEST_GAMEMODE=1`, and clean windowed sizing when outside real Gamescope), and generated the missing 5th `<appid>_icon.png` (256×256) asset with direct VDF registration + `SIGTERM` close prompt on manual add so Steam never caches blank artwork.
-  - Restyled all LAN QR subscription web UI pages (`do_GET`, `do_POST` result, and status/error views in `dekisugi_app/core/web_server.py`) with Dekisugi's warm Morandi palette (`#ECEAE4` canvas, `#FAF8F5` cards, `#D8D4C8` borders, `#923D4D` focus/accent, `#465463` tactile buttons, and inline brand/button SVGs).
+### Changed & Improved / 变更与优化
+- **更新弹窗日志排版升级**：对齐 `dekisugiwin` 莫兰迪卡片样式（顶部酒红闪电徽章、暖米色圆角日志卡片、富文本渲染标题/加粗/代码/缩进列表并自动隐藏底部校验和表格、移除闪烁光标）。
+- **Steam 游戏模式入库重构与 Gamescope 精准识别**：仅在具备 `gamescope-session` 的设备（SteamOS / Bazzite 等）启用自动入库，普通 Ubuntu / Debian 桌面不再自动写入 Steam；移出左侧导航栏入口，改为在「高级 → 游戏模式入库」提供单按钮动态切换（加入 / 移出）并实时监听 `shortcuts.vdf` 变更；从桌面 Steam、大屏幕或 Gamescope 启动均固定进入游戏模式且不干扰桌面托盘；补齐全部 5 张封面与图标资产，改用直接向 Steam 主进程发送 `SIGTERM` 优雅关闭后再写 VDF，解决移出卡死与封面缓存空白问题。
+- **扫码订阅网页莫兰迪化与文档/截图更新**：局域网扫码配置页（主界面、保存结果与错误页）全面采用 Dekisugi 暖莫兰迪配色与内联矢量图标；中英文 [`README.md`](README.md) 补充系统代理模式下运行不读取系统代理应用的启动参数说明与 ARM64 说明，并刷新全部 6 张脱敏截图。
 
-### Security & Reliability
-- **Hardened `pkexec` & minimal polkit rules**:
-  - Replaced `tempfile.mktemp`, `0o755` world-readable helper scripts, `os.environ.get('USER')` interpolation, and `shell=True` cleanup in `dashboard_mixin.py` and `constants.py` (`START_SH`) with `0o700` private temp directories (`$XDG_RUNTIME_DIR` when owned & private), `pwd.getpwuid(os.getuid()).pw_name` validation, positional argv passing (`$1`/`$2`), and `chown --`.
-  - Narrowed `99-dekisugi-resolved.rules` from `wheel` + wildcard `org.freedesktop.resolve1.*` down to the current user and the 5 required actions (`flush-caches`, `set-dns-servers`, `set-domains`, `set-default-route`, `revert`), fixing non-`wheel` Debian/Ubuntu hosts while minimizing privilege scope.
-  - Added bilingual pre-authorization disclosure dialogs before first-time TUN and Portal Bypass `pkexec` prompts.
-  - Replaced silent `except Exception: pass` blocks in critical proxy snapshot, PID listing, DNS flush, password check, mode persistence, intentional stop stamp, override migration/removal, updater chmod/restart, and web-server persistence/callback paths with `log_app_error`.
-  - Added `test_pkexec_polkit_hardening_and_revoke_permissions` regression tests covering username validation, polkit rules, script hygiene, CLI flags, and headless zero-GTK isolation.
+### Security & Reliability / 安全与稳定性加固
+- **最小权限 polkit 规则与关键异常日志加固**：将 `99-dekisugi-resolved.rules` 从 `wheel` 组通配符收窄为当前用户 + 5 项精确动作，消除 `mktemp` / `0o755` 临时提权脚本并改用 `0o700` 私有目录与位置参数传递；首次 TUN / 门户检测授权前增加中英双语明细确认弹窗；将核心代理备份、PID 检测、DNS 刷新与更新器关键路径中的静默异常统一接入 `app_error.log`。
 
 ## [1.0.0] - 2026-12-29
 
