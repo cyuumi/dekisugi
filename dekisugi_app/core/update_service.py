@@ -12,6 +12,7 @@ import ssl
 import subprocess
 import sys
 import tarfile
+import tempfile
 import threading
 import time
 import urllib.error
@@ -548,25 +549,39 @@ class UpdateService:
 
     @staticmethod
     def _safe_extract_archive(archive_path, extract_root):
+        if not archive_path or not os.path.isfile(archive_path):
+            raise RuntimeError(
+                "更新包文件缺失，可能被并发清理或尚未下载完成，请重试。\n"
+                "Update archive is missing; please retry the update."
+            )
         os.makedirs(extract_root, exist_ok=True)
         real_root = os.path.realpath(extract_root)
         low = archive_path.lower()
-        if low.endswith(".zip"):
-            with zipfile.ZipFile(archive_path, "r") as zf:
-                for member in zf.infolist():
-                    dest = os.path.realpath(os.path.join(real_root, member.filename))
-                    if not (dest == real_root or dest.startswith(real_root + os.sep)):
-                        raise ValueError(f"Unsafe archive path detected: {member.filename}")
-                zf.extractall(real_root)
-        elif low.endswith(".tar.gz") or low.endswith(".tgz"):
-            with tarfile.open(archive_path, "r:gz") as tf:
-                for member in tf.getmembers():
-                    dest = os.path.realpath(os.path.join(real_root, member.name))
-                    if not (dest == real_root or dest.startswith(real_root + os.sep)):
-                        raise ValueError(f"Unsafe tar path detected: {member.name}")
-                tf.extractall(real_root)
-        else:
-            raise ValueError("Unsupported package format (expected .tar.gz or .zip)")
+        try:
+            if low.endswith(".zip"):
+                with zipfile.ZipFile(archive_path, "r") as zf:
+                    for member in zf.infolist():
+                        dest = os.path.realpath(os.path.join(real_root, member.filename))
+                        if not (dest == real_root or dest.startswith(real_root + os.sep)):
+                            raise ValueError(f"Unsafe archive path detected: {member.filename}")
+                    zf.extractall(real_root)
+            elif low.endswith(".tar.gz") or low.endswith(".tgz"):
+                with tarfile.open(archive_path, "r:gz") as tf:
+                    for member in tf.getmembers():
+                        dest = os.path.realpath(os.path.join(real_root, member.name))
+                        if not (dest == real_root or dest.startswith(real_root + os.sep)):
+                            raise ValueError(f"Unsafe tar path detected: {member.name}")
+                    tf.extractall(real_root)
+            else:
+                raise ValueError("Unsupported package format (expected .tar.gz or .zip)")
+        except ValueError:
+            raise
+        except (tarfile.TarError, zipfile.BadZipFile, EOFError, OSError) as ex:
+            log_app_error("UpdateService._safe_extract_archive", ex)
+            raise RuntimeError(
+                "解压更新包失败：压缩包损坏或读取异常，请重试。\n"
+                "Failed to extract update archive: package is corrupted or unreadable, please retry."
+            ) from ex
 
     @classmethod
     def _download_archive_with_routes(cls, routes, archive_path, expected_sha256, cancel_event=None, set_progress=None, opener_factory=None):
@@ -1141,13 +1156,34 @@ class UpdateService:
             GLib.idle_add(_apply)
 
         def worker():
-            temp_root = os.path.join(win.base_dir, "temp_update")
-            archive_path = os.path.join(temp_root, asset_name or "update_pkg.tar.gz")
-            extract_root = os.path.join(temp_root, "extracted")
+            temp_root = ""
+            lock_path = os.path.join(win.base_dir, ".update.lock")
+            stopped_core = False
+            was_running = False
+
+            def _cleanup_staging():
+                nonlocal temp_root
+                if temp_root and os.path.isdir(temp_root):
+                    try:
+                        shutil.rmtree(temp_root, ignore_errors=True)
+                    except Exception:
+                        pass
+                    temp_root = ""
+                try:
+                    if os.path.exists(lock_path):
+                        os.remove(lock_path)
+                except Exception:
+                    pass
+
             try:
-                if os.path.exists(temp_root):
-                    shutil.rmtree(temp_root, ignore_errors=True)
-                os.makedirs(temp_root, exist_ok=True)
+                temp_root = tempfile.mkdtemp(prefix="dekisugi_update_")
+                archive_path = os.path.join(temp_root, asset_name or "update_pkg.tar.gz")
+                extract_root = os.path.join(temp_root, "extracted")
+                try:
+                    with open(lock_path, "w", encoding="utf-8") as lf:
+                        lf.write(str(os.getpid()))
+                except Exception as lock_ex:
+                    log_app_error("UpdateService.write_lock", lock_ex)
 
                 local_proxy = cls.resolve_active_local_proxy_address(win.base_dir, timeout_sec=0.25)
                 routes = cls.build_download_routes(dl_url, expected_sha, local_proxy)
@@ -1161,6 +1197,7 @@ class UpdateService:
                 was_running = _is_core_process_alive(win.base_dir)
                 if not panel_only and was_running:
                     set_progress(70, "正在停止核心进程... / Stopping core engine...", "正在释放端口与 TUN 设备并恢复系统代理...\nReleasing ports, TUN device, and system proxy...")
+                    stopped_core = True
                     graceful_stop_core(skip_delayed_dns_flush=True, stop_systemd_service=True, base_dir=win.base_dir)
                 elif panel_only:
                     set_progress(70, "轻量面板更新（不断网）... / Applying panel update...", "保持核心进程运行...\nKeeping core running...")
@@ -1168,6 +1205,7 @@ class UpdateService:
                 set_progress(82, "正在解压更新包... / Extracting update package...", "正在校验路径并解压组件...\nVerifying archive paths and extracting...")
                 cls._safe_extract_archive(archive_path, extract_root)
                 cls._migrate_and_apply_files(extract_root, win.base_dir, set_progress, panel_only=panel_only)
+                _cleanup_staging()
                 set_progress(100, "更新完成，正在重启... / Update complete!", "全部就绪，即将自动重启面板...\nAll set, restarting application now...")
                 time.sleep(0.3)
 
@@ -1207,6 +1245,12 @@ class UpdateService:
                     GLib.idle_add(lambda: (dlg.destroy() or False))
                     GLib.idle_add(lambda: (win._toast("Update canceled", allow_system_notify=False) or False))
                     return
+                if stopped_core and not _is_core_process_alive(win.base_dir):
+                    try:
+                        with CORE_LIFECYCLE_LOCK:
+                            run_user_systemctl(["start", "dekisugi-core"], check=False)
+                    except Exception as restart_ex:
+                        log_app_error("UpdateService.recover_core_after_fail", restart_ex)
                 log_app_error("UpdateService._run_progress_update", ex)
                 err_msg = format_http_error(ex)
 
@@ -1216,6 +1260,8 @@ class UpdateService:
                     return False
 
                 GLib.idle_add(_fail)
+            finally:
+                _cleanup_staging()
 
         threading.Thread(target=worker, daemon=True).start()
         dlg.run()

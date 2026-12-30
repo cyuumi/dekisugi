@@ -1079,6 +1079,68 @@ class TestSecurityHardening(unittest.TestCase):
                                         offenders.append(f"{rel}:{sub.lineno} ({node.name}.{tgt.id}): {val_src}")
         self.assertEqual(offenders, [], "Non-English toast messages found:\n" + "\n".join(offenders))
 
+    def test_update_lock_and_stop_cli_preserve_temp_update_and_bilingual_errors(self):
+        import errno
+        from dekisugi_app.core import lifecycle
+
+        tmp_base = os.path.join(self.tmp, "upd_lock_base")
+        tmp_upd = os.path.join(tmp_base, "temp_update")
+        os.makedirs(tmp_upd, exist_ok=True)
+        pkg = os.path.join(tmp_upd, "pkg.tar.gz")
+        old_f = os.path.join(tmp_base, "dekisugi.py.old")
+        new_f = os.path.join(tmp_base, "dekisugi.py.new")
+        for p in (pkg, old_f, new_f):
+            with open(p, "wb") as f:
+                f.write(b"data")
+        lock_f = os.path.join(tmp_base, ".update.lock")
+        with open(lock_f, "w", encoding="utf-8") as f:
+            f.write(str(os.getpid()))
+
+        res_skip = constants.cleanup_leftover_update_artifacts(tmp_base)
+        self.assertEqual(res_skip.get("skipped"), "update_in_progress")
+        self.assertTrue(os.path.exists(pkg))
+        self.assertTrue(os.path.exists(old_f))
+        self.assertTrue(os.path.exists(new_f))
+
+        # Stale dead PID lock must be removed together with temp_update/
+        with open(lock_f, "w", encoding="utf-8") as f:
+            f.write("9999999")
+        constants.cleanup_leftover_update_artifacts(tmp_base)
+        self.assertFalse(os.path.exists(lock_f))
+        self.assertFalse(os.path.exists(tmp_upd))
+
+        # --stop, --cleanup-proxy, and --revoke-permissions must never invoke cleanup_leftover_update_artifacts
+        for flag in ("--stop", "--cleanup-proxy", "--revoke-permissions"):
+            with mock.patch.object(lifecycle, "cleanup_leftover_update_artifacts") as mock_clean, \
+                 mock.patch.object(lifecycle, "stop_daemon_global", return_value=True), \
+                 mock.patch.object(lifecycle, "cleanup_proxy_if_core_stopped", return_value=True), \
+                 mock.patch.object(lifecycle, "revoke_permissions_global", return_value=True), \
+                 mock.patch.object(lifecycle.sys, "exit", side_effect=SystemExit(0)):
+                with self.assertRaises(SystemExit):
+                    lifecycle._run_headless_cli([flag])
+                mock_clean.assert_not_called()
+
+        # Bilingual I/O error formatting
+        fnf_msg = constants.format_http_error(
+            FileNotFoundError(errno.ENOENT, "没有那个文件或目录", "/tmp/dekisugi-linux-amd64-v1.0.1.tar.gz")
+        )
+        self.assertIn("Required file not found", fnf_msg)
+        self.assertIn("dekisugi-linux-amd64-v1.0.1.tar.gz", fnf_msg)
+        self.assertIn("不存在", fnf_msg)
+
+        perm_msg = constants.format_http_error(PermissionError(errno.EACCES, "Permission denied", "/tmp/x"))
+        self.assertIn("Permission denied", perm_msg)
+        self.assertIn("权限不足", perm_msg)
+
+        nospc_msg = constants.format_http_error(OSError(errno.ENOSPC, "No space left on device"))
+        self.assertIn("No space left on device", nospc_msg)
+        self.assertIn("磁盘空间不足", nospc_msg)
+
+        with self.assertRaises(RuntimeError) as ctx_miss:
+            UpdateService._safe_extract_archive(os.path.join(self.tmp, "missing.tar.gz"), os.path.join(self.tmp, "ext"))
+        self.assertIn("Update archive is missing", str(ctx_miss.exception))
+        self.assertIn("更新包文件缺失", str(ctx_miss.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

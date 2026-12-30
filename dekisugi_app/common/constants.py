@@ -1,6 +1,7 @@
 """Dekisugi module: common/constants.py."""
 
 import ctypes
+import errno
 import gc
 import os
 import shutil
@@ -628,10 +629,49 @@ def _heal_or_remove_old_file(old_path, base_dir):
         return "error"
 
 
+def _is_pid_alive_for_lock(pid):
+    try:
+        pid_int = int(pid)
+    except Exception:
+        return False
+    if pid_int <= 0:
+        return False
+    stat_path = f"/proc/{pid_int}/stat"
+    if not os.path.exists(f"/proc/{pid_int}"):
+        return False
+    try:
+        with open(stat_path, "r", encoding="utf-8", errors="ignore") as f:
+            data = f.read()
+        rparen = data.rfind(")")
+        if rparen >= 0 and rparen + 2 < len(data):
+            return data[rparen + 2] != "Z"
+    except Exception:
+        return False
+    return True
+
+
 def cleanup_leftover_update_artifacts(base_dir=BASE_DIR):
     """Auto-heal missing/empty files from .old backups, then remove stale temp_update/, *.old, and *.new artifacts."""
     result = {"restored": [], "removed": []}
     try:
+        lock_paths = [
+            os.path.join(base_dir, ".update.lock"),
+            os.path.join(base_dir, "temp_update", ".update.lock"),
+        ]
+        for lp in lock_paths:
+            if not os.path.exists(lp):
+                continue
+            raw_pid = ""
+            try:
+                with open(lp, "r", encoding="utf-8", errors="ignore") as lf:
+                    raw_pid = lf.read().strip()
+            except Exception:
+                raw_pid = ""
+            if _is_pid_alive_for_lock(raw_pid):
+                return {"restored": [], "removed": [], "skipped": "update_in_progress"}
+            _remove_old_artifact_path(lp)
+            result["removed"].append(lp)
+
         temp_upd = os.path.join(base_dir, "temp_update")
         if os.path.isdir(temp_upd):
             shutil.rmtree(temp_upd, ignore_errors=True)
@@ -711,6 +751,19 @@ def format_http_error(ex):
         return f"DNS 域名解析失败，请检查网络连接\nDNS resolution failed: {ex}"
     if isinstance(ex, (TimeoutError, socket.timeout, subprocess.TimeoutExpired)):
         return f"请求或校验超时，请稍后重试\nOperation timed out: {ex}"
+    if isinstance(ex, FileNotFoundError):
+        fname = os.path.basename(getattr(ex, "filename", "") or "") or str(ex)
+        return f"更新或配置文件不存在，请重试（{fname}）。\nRequired file not found, please retry ({fname})."
+    if isinstance(ex, PermissionError):
+        fname = os.path.basename(getattr(ex, "filename", "") or "") or str(ex)
+        return f"文件访问权限不足，无法写入（{fname}）。\nPermission denied while accessing file ({fname})."
+    if isinstance(ex, OSError):
+        if ex.errno == errno.ENOSPC:
+            return "磁盘空间不足，请清理后重试。\nNo space left on device, please free up disk space and retry."
+        if ex.errno == errno.ECONNREFUSED:
+            return "无法连接到服务器或本地代理端口。\nConnection refused by remote host or local proxy."
+        detail = getattr(ex, "strerror", "") or str(ex)
+        return f"文件读写或网络操作失败：{detail}\nSystem file or network I/O error: {detail}"
     msg = str(ex).strip()
     if "CERTIFICATE_VERIFY_FAILED" in msg:
         return f"TLS/SSL 证书校验失败（请检查系统时间或证书链）\nSSL certificate verification failed: {msg}"

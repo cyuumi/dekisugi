@@ -483,7 +483,6 @@ def revoke_permissions_global(base_dir=BASE_DIR) -> bool:
 
 def _run_headless_cli(argv):
     """Execute non-GUI subcommands (--start-foreground, --start, --stop, --cleanup-proxy, --revoke-permissions, --update, --pull-native) without importing GTK3/Cairo."""
-    cleanup_leftover_update_artifacts()
     parser = argparse.ArgumentParser(description="dekisugi")
     parser.add_argument("--start", action="store_true")
     parser.add_argument("--start-foreground", action="store_true")
@@ -493,6 +492,8 @@ def _run_headless_cli(argv):
     parser.add_argument("--update", action="store_true")
     parser.add_argument("--pull-native", action="store_true")
     args, _ = parser.parse_known_args(argv)
+    if not (args.stop or args.cleanup_proxy or args.revoke_permissions):
+        cleanup_leftover_update_artifacts()
 
     if args.update:
         settings = load_settings_global()

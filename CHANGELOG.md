@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Morandi LAN QR web UI, docs & screenshots**: Restyled all `18080` QR subscription web pages with Dekisugi's warm Morandi palette and inline vector icons; documented System Proxy per-app launch flags and the ARM64 variant in bilingual [`README.md`](README.md); refreshed all 6 sanitized screenshots.
 
 ### Security & Reliability / 安全与稳定性加固
+- **修复自更新停止核心时并发误删更新包的竞态问题 & 双语 I/O 报错**：自更新改用独立的 `tempfile.mkdtemp` 暂存目录并加 `.update.lock` 互斥锁，同时跳过 `--stop` / `--cleanup-proxy` / `--revoke-permissions` 中的残留清理，更新失败时自动尝试拉起原核心，并将 `FileNotFoundError` / `PermissionError` / `OSError` 等异常翻译为清晰的中英双语提示。
+  - **Self-update staging isolation & bilingual I/O errors**: Staged downloads outside `base_dir` via `tempfile.mkdtemp`, guarded artifact cleanup with `.update.lock`, skipped leftover cleanup during `--stop` / `--cleanup-proxy` / `--revoke-permissions` (preventing `ExecStop` from deleting downloaded archives mid-update), added best-effort core recovery on failure, and translated file/OS errors into bilingual messages.
 - **最小权限 polkit 规则与关键异常日志加固**：将 `99-dekisugi-resolved.rules` 从 `wheel` 组通配符收窄为当前用户 + 5 项精确动作，消除 `mktemp` / `0o755` 临时提权脚本并改用 `0o700` 私有目录与位置参数传递；首次 TUN / 门户检测授权前增加中英双语明细确认弹窗；将核心代理备份、PID 检测、DNS 刷新与更新器关键路径中的静默异常统一接入 `app_error.log`。
   - **Least-privilege polkit rules & error logging**: Narrowed `99-dekisugi-resolved.rules` from `wheel` wildcard to the current user and 5 exact actions, replaced `mktemp` / `0o755` helpers with `0o700` private dirs and positional argv, added pre-auth disclosure dialogs before first-time TUN / Portal Bypass `pkexec`, and wired critical silent exceptions into `app_error.log`.
 
