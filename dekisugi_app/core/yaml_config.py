@@ -315,8 +315,35 @@ def update_yaml_tun_enable(content, enable, settings=None):
     return content.rstrip() + nl + nl + tun_block.strip().replace("\r\n", "\n").replace("\n", nl) + nl
 
 
+def ensure_config_yaml_exists(config_dir):
+    """Bootstrap config/config.yaml from config/default.yaml if missing."""
+    if not config_dir:
+        return False
+    yaml_file = os.path.join(config_dir, "config.yaml")
+    if os.path.isfile(yaml_file):
+        return True
+    default_yaml = os.path.join(config_dir, "default.yaml")
+    if not os.path.isfile(default_yaml):
+        return False
+    try:
+        os.makedirs(config_dir, exist_ok=True)
+        with open(default_yaml, "r", encoding="utf-8") as df:
+            raw = df.read()
+        tmp_file = f"{yaml_file}.{os.getpid()}.{threading.get_ident()}.tmp"
+        with _YAML_WRITE_LOCK:
+            if os.path.isfile(yaml_file):
+                return True
+            with open(tmp_file, "w", encoding="utf-8", newline="\n") as wf:
+                wf.write(raw.replace("\r\n", "\n"))
+            os.replace(tmp_file, yaml_file)
+        return True
+    except Exception:
+        return False
+
+
 def save_subscription_urls_to_yaml(config_dir, urls):
     """Save [url1, url2, url3] into config/config.yaml using 1.Main / 2.Back / 3.Extra."""
+    ensure_config_yaml_exists(config_dir)
     yaml_file = os.path.join(config_dir, "config.yaml")
     if not os.path.exists(yaml_file):
         return False

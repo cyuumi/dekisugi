@@ -1,8 +1,8 @@
 """Security, self-update reliability, FD isolation & headless hygiene suite.
 
 Covers path safety, subprocess isolation, proxy restore, updater rollback,
-headless zero-GTK isolation, and offline
-`package_release.py --panel-only` verification.
+headless zero-GTK isolation, fresh-install config.yaml bootstrap, and
+clean release staging.
 
 Fault-injection tests redirect APP_ERROR_LOG and LOG_DIR to a temporary
 directory so live config/log/ files are never modified.
@@ -10,12 +10,12 @@ directory so live config/log/ files are never modified.
 
 import hashlib
 import http.server
+import importlib.util
 import os
 import re
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
 import threading
 import time
@@ -24,8 +24,9 @@ from unittest import mock
 
 from dekisugi_app.common import constants, system_linux
 from dekisugi_app.core.clash_api import ProxyPreloadCache
+from dekisugi_app.core.overrides import ensure_runtime_config_for_base
 from dekisugi_app.core.update_service import UpdateService
-from dekisugi_app.core.yaml_config import resolve_safe_provider_dest_path
+from dekisugi_app.core.yaml_config import resolve_safe_provider_dest_path, save_subscription_urls_to_yaml
 from dekisugi_app.core.yaml_merge import assemble_runtime_yaml
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -333,6 +334,17 @@ class TestSecurityHardening(unittest.TestCase):
         self.assertEqual(cmp_p["name"], "dekisugi-linux-amd64-v1.0.3_panel.tar.gz")
         self.assertLess("dekisugi-linux-amd64-v1.0.3.tar.gz", "dekisugi-linux-amd64-v1.0.3_panel.tar.gz")
 
+        dual_only = [
+            {"name": "dekisugi-linux-amd64-v1.0.0-compatible.tar.gz", "browser_download_url": "https://example.invalid/cmp.tar.gz"},
+            {"name": "dekisugi-linux-amd64-v1.0.0.tar.gz", "browser_download_url": "https://example.invalid/std.tar.gz"},
+        ]
+        d_std, d_std_p = UpdateService.select_release_assets(dual_only, prefer_compatible=False)
+        d_cmp, d_cmp_p = UpdateService.select_release_assets(dual_only, prefer_compatible=True)
+        self.assertEqual(d_std["name"], "dekisugi-linux-amd64-v1.0.0.tar.gz")
+        self.assertEqual(d_cmp["name"], "dekisugi-linux-amd64-v1.0.0-compatible.tar.gz")
+        self.assertIsNone(d_std_p)
+        self.assertIsNone(d_cmp_p)
+
         rep_dir = os.path.join(self.tmp, "p0_6b")
         os.makedirs(rep_dir, exist_ok=True)
         kernel_dst = os.path.join(rep_dir, "mihomo")
@@ -519,6 +531,52 @@ class TestSecurityHardening(unittest.TestCase):
             with open(os.path.join(mig_dst, rel), "r", encoding="utf-8") as f:
                 self.assertEqual(f.read(), expected)
 
+        # Full-bundle migration also preserves existing config/config.yaml even when bundle ships default config.yaml
+        full_src = os.path.join(self.tmp, "full_src", "pkg")
+        full_dst = os.path.join(self.tmp, "full_dst")
+        for d in (full_src, full_dst):
+            os.makedirs(os.path.join(d, "config", "overrides"), exist_ok=True)
+            os.makedirs(os.path.join(d, "bin"), exist_ok=True)
+        sample_tmpl = (
+            "mixed-port: 7890\n"
+            "mode: rule\n"
+            "tun:\n"
+            "  enable: false\n"
+            "proxy-providers:\n"
+            "  1.Main:\n"
+            "    type: http\n"
+            "    url: \"\"\n"
+            "  2.Back:\n"
+            "    type: http\n"
+            "    url: \"\"\n"
+            "  3.Extra:\n"
+            "    type: http\n"
+            "    url: \"\"\n"
+        )
+        user_cfg = sample_tmpl.replace('url: ""', 'url: "https://example.com/user-main"', 1)
+        for rel, content in (
+            ("dekisugi.py", "# full\n"),
+            ("config/default.yaml", sample_tmpl),
+            ("config/config.yaml", sample_tmpl),
+        ):
+            with open(os.path.join(full_src, rel), "w", encoding="utf-8") as f:
+                f.write(content)
+        with open(os.path.join(full_src, "bin", "mihomo"), "wb") as f:
+            f.write(new_elf)
+        for rel, content in (
+            ("dekisugi.py", "# old\n"),
+            ("config/default.yaml", sample_tmpl),
+            ("config/config.yaml", user_cfg),
+        ):
+            with open(os.path.join(full_dst, rel), "w", encoding="utf-8") as f:
+                f.write(content)
+        with open(os.path.join(full_dst, "bin", "mihomo"), "wb") as f:
+            f.write(orig_elf)
+        UpdateService._migrate_and_apply_files(os.path.join(self.tmp, "full_src"), full_dst, lambda *_a: None, panel_only=False)
+        with open(os.path.join(full_dst, "config", "config.yaml"), "r", encoding="utf-8") as f:
+            migrated_cfg = f.read()
+        self.assertIn("https://example.com/user-main", migrated_cfg)
+
     # Preload cache concurrency
     def test_p2_3_preload_cache_concurrent_stress(self):
         cache = ProxyPreloadCache()
@@ -561,36 +619,51 @@ class TestSecurityHardening(unittest.TestCase):
         res = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=10)
         self.assertEqual(res.returncode, 0, res.stderr or res.stdout)
 
-    # Offline _panel.tar.gz packaging
-    def test_offline_panel_only_packaging(self):
-        out_dir = os.path.join(self.tmp, "dist")
+    # Fresh-install config.yaml bootstrap and clean release staging
+    def test_fresh_install_config_bootstrap_and_release_staging(self):
         pkg_script = os.path.join(REPO_ROOT, ".github", "scripts", "package_release.py")
-        res = subprocess.run(
-            [sys.executable, pkg_script, "--panel-only", "--version", "v1.0.3", "--out-dir", out_dir],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        self.assertEqual(res.returncode, 0, res.stdout + "\n" + res.stderr)
-        tar_path = os.path.join(out_dir, "dekisugi-linux-amd64-v1.0.3_panel.tar.gz")
-        sha_path = tar_path + ".sha256"
-        self.assertTrue(os.path.isfile(tar_path))
-        self.assertTrue(os.path.isfile(sha_path))
+        spec = importlib.util.spec_from_file_location("package_release", pkg_script)
+        pkg_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pkg_mod)
 
-        with open(tar_path, "rb") as f:
-            actual_sha = _sha256_bytes(f.read())
-        with open(sha_path, "r", encoding="utf-8") as f:
-            recorded_sha = f.read().strip().split()[0].lower()
-        self.assertEqual(actual_sha, recorded_sha)
+        stage = os.path.join(self.tmp, "stage")
+        pkg_mod._copy_base_tree(REPO_ROOT, stage)
+        for rel in (
+            "dekisugi.py",
+            "dekisugi_app",
+            "config/default.yaml",
+            "config/config.yaml",
+            "config/rules/WebRTC.mrs",
+            "Start_Dekisugi.sh",
+            "Dekisugi.desktop",
+            "licenses",
+        ):
+            self.assertTrue(os.path.exists(os.path.join(stage, rel)), f"missing staged path: {rel}")
+        with open(os.path.join(stage, "config", "default.yaml"), "r", encoding="utf-8") as df:
+            default_txt = df.read()
+        with open(os.path.join(stage, "config", "config.yaml"), "r", encoding="utf-8") as cf:
+            config_txt = cf.read()
+        self.assertEqual(config_txt, default_txt)
+        self.assertFalse(os.path.exists(os.path.join(stage, "config", "cache.db")))
 
-        with tarfile.open(tar_path, "r:gz") as tf:
-            names = tf.getnames()
-        self.assertTrue(any(n.endswith("/dekisugi.py") for n in names))
-        self.assertTrue(any(n.endswith("/config/default.yaml") for n in names))
-        self.assertTrue(any(n.endswith("/config/rules/WebRTC.mrs") for n in names))
-        self.assertFalse(any("/bin/mihomo" in n for n in names))
-        self.assertFalse(any("GeoSite.dat" in n or "geoip.metadb" in n for n in names))
-        self.assertFalse(any("/config/Web" in n for n in names))
+        # Bootstrap from default.yaml when saving URLs on a fresh config dir
+        fresh_cfg1 = os.path.join(self.tmp, "fresh1", "config")
+        os.makedirs(fresh_cfg1, exist_ok=True)
+        shutil.copy2(os.path.join(REPO_ROOT, "config", "default.yaml"), os.path.join(fresh_cfg1, "default.yaml"))
+        self.assertTrue(save_subscription_urls_to_yaml(fresh_cfg1, ["https://example.com/fresh-sub", "", ""]))
+        self.assertTrue(os.path.isfile(os.path.join(fresh_cfg1, "config.yaml")))
+        with open(os.path.join(fresh_cfg1, "config.yaml"), "r", encoding="utf-8") as f:
+            self.assertIn("https://example.com/fresh-sub", f.read())
+
+        # Bootstrap from default.yaml when assembling runtime config
+        fresh_root2 = os.path.join(self.tmp, "fresh2")
+        fresh_cfg2 = os.path.join(fresh_root2, "config")
+        os.makedirs(fresh_cfg2, exist_ok=True)
+        shutil.copy2(os.path.join(REPO_ROOT, "config", "default.yaml"), os.path.join(fresh_cfg2, "default.yaml"))
+        ok_ov, eff_path, ov_err = ensure_runtime_config_for_base(os.path.join(fresh_cfg2, "config.yaml"), base_dir=fresh_root2)
+        self.assertTrue(ok_ov, ov_err)
+        self.assertTrue(os.path.isfile(os.path.join(fresh_cfg2, "config.yaml")))
+        self.assertTrue(os.path.isfile(eff_path))
 
 
 if __name__ == "__main__":

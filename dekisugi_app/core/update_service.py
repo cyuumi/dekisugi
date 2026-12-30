@@ -1,4 +1,4 @@
-"""In-app updater with SHA-256 verification, atomic rollback, and panel-only updates."""
+"""In-app updater with SHA-256 verification and atomic rollback."""
 
 from dataclasses import dataclass
 from enum import IntEnum

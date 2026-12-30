@@ -99,6 +99,3 @@ jobs:
           DEKISUGI_MIHOMO_BIN: ${{ runner.temp }}/ci_mihomo/mihomo
           DEKISUGI_REQUIRE_MIHOMO: "1"
         run: python3 -m unittest discover -s tests -v
-
-      - name: Smoke-build offline panel-only update archive
-        run: python3 .github/scripts/package_release.py --panel-only --version v1.0.3 --out-dir "${RUNNER_TEMP}/dist"

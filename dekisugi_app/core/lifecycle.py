@@ -39,6 +39,7 @@ from dekisugi_app.core.compat import test_yaml_config_with_core
 from dekisugi_app.core.overrides import ensure_legacy_override_migrated, ensure_runtime_config_for_base
 from dekisugi_app.core.yaml_config import (
     _is_tun_enabled_in_active_yaml,
+    ensure_config_yaml_exists,
     get_configured_controller_port,
     get_configured_proxy_port,
     is_valid_http_url,
@@ -389,6 +390,8 @@ def start_daemon_global(foreground=False):
 
     bin_path = os.path.join(BASE_DIR, "bin", "mihomo")
     config_path = os.path.join(CONFIG_DIR, config_file)
+    if config_file == "config.yaml":
+        ensure_config_yaml_exists(CONFIG_DIR)
     ensure_legacy_override_migrated(BASE_DIR)
     ok_ov, effective_path, ov_err = ensure_runtime_config_for_base(config_path, BASE_DIR)
     if not ok_ov:

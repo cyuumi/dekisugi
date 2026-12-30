@@ -61,6 +61,7 @@ from dekisugi_app.core.lifecycle import (
 from dekisugi_app.core.update_service import UpdateService
 from dekisugi_app.core.yaml_config import (
     _is_tun_enabled_in_active_yaml,
+    ensure_config_yaml_exists,
     extract_subscription_urls,
     get_active_webui_url,
     get_active_yaml_path,
@@ -102,10 +103,11 @@ class DashboardMixin:
 
     def _write_enhanced_urls_to_config(self, urls):
         try:
-            save_subscription_urls_to_yaml(self.config_dir, urls)
+            return bool(save_subscription_urls_to_yaml(self.config_dir, urls))
         except Exception as e:
             log_app_error("_write_enhanced_urls_to_config", e)
             print(f"Error writing proxy-providers: {e}")
+            return False
 
 
     def _load_settings(self):
@@ -1878,23 +1880,25 @@ class DashboardMixin:
         yaml_file = os.path.join(self.config_dir, "config.yaml")
 
         def worker():
+            write_ok = False
             reload_ok = False
             reload_err = ""
             updated_sources = []
             was_running_enh = False
             was_running_native = False
             try:
-                self._write_enhanced_urls_to_config(norm_urls)
-                self._save_settings()
-                if self._is_core_running():
-                    if self.settings.get("RunMode", "enhanced") == "enhanced":
-                        was_running_enh = True
-                        reload_ok, reload_err = self._sync_clash_hot_reload(yaml_file, timeout=15)
-                        if reload_ok:
-                            updated_sources = self._refresh_enhanced_providers_sync(norm_urls)
-                            time.sleep(0.5)
-                    else:
-                        was_running_native = True
+                write_ok = self._write_enhanced_urls_to_config(norm_urls)
+                if write_ok:
+                    self._save_settings()
+                    if self._is_core_running():
+                        if self.settings.get("RunMode", "enhanced") == "enhanced":
+                            was_running_enh = True
+                            reload_ok, reload_err = self._sync_clash_hot_reload(yaml_file, timeout=15)
+                            if reload_ok:
+                                updated_sources = self._refresh_enhanced_providers_sync(norm_urls)
+                                time.sleep(0.5)
+                        else:
+                            was_running_native = True
             except Exception as ex:
                 log_app_error("_save_enhanced_urls_common", ex)
                 reload_err = str(ex)
@@ -1902,6 +1906,13 @@ class DashboardMixin:
             def finish_ui():
                 self._save_urls_busy = False
                 self._set_save_urls_sensitive(True)
+                if not write_ok:
+                    self._toast("❌ Failed to save config.yaml")
+                    CenterMsgBox.show_error(
+                        self,
+                        "保存失败：无法写入 config/config.yaml，请检查 config/default.yaml 是否存在及目录权限。\n\nFailed to save config/config.yaml. Check that config/default.yaml exists and is writable.",
+                    )
+                    return False
                 if was_running_enh:
                     if reload_ok:
                         if updated_sources:
@@ -2220,6 +2231,8 @@ class DashboardMixin:
         mode = self.settings.get("RunMode", "enhanced")
         config_file = "original.yaml" if mode == "native" else "config.yaml"
         config_path = os.path.join(self.config_dir, config_file)
+        if config_file == "config.yaml":
+            ensure_config_yaml_exists(self.config_dir)
         ensure_legacy_override_migrated(self.base_dir)
         ok_ov, eff_path, ov_err = ensure_runtime_config_for_base(config_path, self.base_dir)
         if not ok_ov:

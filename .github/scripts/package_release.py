@@ -473,24 +473,10 @@ def _copy_base_tree(root: str, dst: str) -> None:
     shutil.copytree(os.path.join(root, "licenses"), os.path.join(dst, "licenses"))
     cfg_dst = os.path.join(dst, "config")
     os.makedirs(cfg_dst, exist_ok=True)
-    shutil.copy2(os.path.join(root, "config", "default.yaml"), os.path.join(cfg_dst, "default.yaml"))
+    default_src = os.path.join(root, "config", "default.yaml")
+    shutil.copy2(default_src, os.path.join(cfg_dst, "default.yaml"))
+    shutil.copy2(default_src, os.path.join(cfg_dst, "config.yaml"))
     shutil.copytree(os.path.join(root, "config", "rules"), os.path.join(cfg_dst, "rules"))
-
-
-def package_panel_archive(root: str, version: str, out_dir: str) -> tuple[str, str]:
-    """Assemble lightweight _panel.tar.gz containing only panel code, rules, icons, and licenses."""
-    ver = version.strip()
-    if not ver.startswith(("v", "V")):
-        ver = "v" + ver
-    os.makedirs(out_dir, exist_ok=True)
-    folder_name = f"dekisugi-linux-amd64-{ver}_panel"
-    with tempfile.TemporaryDirectory() as tmp:
-        stage = os.path.join(tmp, "stage_panel")
-        _copy_base_tree(root, stage)
-        out_tar = os.path.abspath(os.path.join(out_dir, f"{folder_name}.tar.gz"))
-        tar_sha = _create_deterministic_targz(stage, folder_name, out_tar)
-    print(f"[packaged-panel] {out_tar} (sha256={tar_sha})")
-    return out_tar, tar_sha
 
 
 def package_releases(root: str, version: str, mihomo_tag: str, zashboard_tag: str, geo_tag: str, out_dir: str, manifest_out: str) -> None:
@@ -567,7 +553,9 @@ def package_releases(root: str, version: str, mihomo_tag: str, zashboard_tag: st
             shutil.copy2(geosite_f, os.path.join(stage, "config", "GeoSite.dat"))
             shutil.copytree(zash_src, os.path.join(stage, "config", "Web", "Zash"))
 
-            res = subprocess.run([bin_path, "-d", os.path.join(stage, "config"), "-f", os.path.join(stage, "config", "default.yaml"), "-t"], capture_output=True, text=True)
+            test_cfg = os.path.join(tmp, f"test_cfg_{key}")
+            shutil.copytree(os.path.join(stage, "config"), test_cfg)
+            res = subprocess.run([bin_path, "-d", test_cfg, "-f", os.path.join(test_cfg, "config.yaml"), "-t"], capture_output=True, text=True)
             if res.returncode != 0:
                 if res.returncode in (-4, 132) and key == "standard":
                     print(f"[warn] Host CPU cannot run standard GOAMD64=v3 binary for -t check (rc={res.returncode})")
@@ -579,16 +567,12 @@ def package_releases(root: str, version: str, mihomo_tag: str, zashboard_tag: st
             built[key] = (out_tar, tar_sha)
             print(f"[packaged] {out_tar} (sha256={tar_sha})")
 
-        panel_tar, panel_sha = package_panel_archive(root, ver, out_dir)
-
         manifest = {
             "Version": ver,
             "StandardTar": built["standard"][0],
             "StandardTarSha256": built["standard"][1],
             "CompatTar": built["compatible"][0],
             "CompatTarSha256": built["compatible"][1],
-            "PanelTar": panel_tar,
-            "PanelTarSha256": panel_sha,
             "MihomoTag": m_tag,
             "MihomoStdGzSha256": m_std_sha,
             "MihomoCmpGzSha256": m_cmp_sha,
@@ -607,8 +591,7 @@ def package_releases(root: str, version: str, mihomo_tag: str, zashboard_tag: st
 def main():
     parser = argparse.ArgumentParser(description="Dekisugi Linux release hygiene check & packager")
     parser.add_argument("--check-only", action="store_true", help="Run hygiene/leak/syntax checks only")
-    parser.add_argument("--panel-only", action="store_true", help="Build offline _panel.tar.gz only (no network downloads)")
-    parser.add_argument("--version", default="v1.0.3")
+    parser.add_argument("--version", default="v1.0.0")
     parser.add_argument("--mihomo-tag", default=DEFAULT_MIHOMO_TAG)
     parser.add_argument("--zashboard-tag", default="")
     parser.add_argument("--geo-tag", default="latest")
@@ -619,13 +602,6 @@ def main():
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     verify_repo_hygiene(root)
     if args.check_only:
-        return 0
-    if args.panel_only:
-        panel_tar, panel_sha = package_panel_archive(root, args.version, args.out_dir)
-        if args.manifest_out:
-            os.makedirs(os.path.dirname(os.path.abspath(args.manifest_out)), exist_ok=True)
-            with open(args.manifest_out, "w", encoding="utf-8") as mf:
-                json.dump({"Version": args.version, "PanelTar": panel_tar, "PanelTarSha256": panel_sha}, mf, indent=2)
         return 0
     package_releases(root, args.version, args.mihomo_tag, args.zashboard_tag, args.geo_tag, args.out_dir, args.manifest_out)
     return 0

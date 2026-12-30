@@ -55,7 +55,7 @@
   - System proxy mode works without a SteamOS user password; password checks and one-time `pkexec` authorization run only when enabling TUN mode or Portal Bypass.
   - Registers a non-Steam shortcut with 4 artwork assets on first desktop launch and respects manual removal afterward.
 - **Hardened Self-Updater**
-  - Supports TLS 1.2+, fail-closed SHA-256 verification, ELF validation, `.new`/`.old` atomic rollback, multi-route download failover, download cancelation, and ~lightweight `_panel.tar.gz` updates without stopping the core.
+  - Supports TLS 1.2+, fail-closed SHA-256 verification, ELF validation, `.new`/`.old` atomic rollback, multi-route download failover, and download cancelation.
 - **Default Routing Rules**
   - [`config/default.yaml`](config/default.yaml) includes `Fake-IP` DNS policies compatible with `systemd-resolved`, HTTP/TLS/QUIC sniffing, `gvisor` TUN (IPv4 + IPv6), and 38 binary `.mrs` rule sets tuned mainly for Mainland China network environments.
 
@@ -66,7 +66,6 @@
 #### Release Variants
 - **Standard (`dekisugi-linux-amd64-<ver>.tar.gz`)**: Bundles the AVX2 (`GOAMD64=v3`) Mihomo core for modern x86_64 CPUs (including Steam Deck and most Bazzite handhelds/desktops).
 - **Compatible (`dekisugi-linux-amd64-<ver>-compatible.tar.gz`)**: Bundles the `GOAMD64=v1` (no-AVX2) core for older CPUs or VMs without AVX2.
-- **Panel-only (`dekisugi-linux-amd64-<ver>_panel.tar.gz`)**: Lightweight incremental panel bundle (code, icon, `default.yaml`, `.mrs` rules, licenses) used for in-app updates without stopping the core.
 
 #### Quick Steps
 1. Download the matching `.tar.gz` archive (prefer `.tar.gz` to preserve executable bits) and extract it to a fixed directory (e.g., `~/Applications/dekisugi`).
@@ -153,7 +152,7 @@ python3 -m unittest discover -s tests -v
   - 系统代理模式无需设置 SteamOS 用户密码；仅开启 TUN 或禁用门户检测时按需检查密码并通过 `pkexec` 授权一次。
   - 桌面首启自动注册为 Steam 非游戏应用并生成 4 件套封面，手动删除后不再自动重加。
 - **自更新与默认分流规则**
-  - 支持 TLS 1.2+、SHA-256 校验、ELF 头检查、`.new`/`.old` 原子回滚、多路线切换与取消下载，以及不中断核心的轻量 `_panel.tar.gz` 更新。
+  - 支持 TLS 1.2+、SHA-256 校验、ELF 头检查、`.new`/`.old` 原子回滚、多路线切换与取消下载。
   - [`config/default.yaml`](config/default.yaml) 内置适配 `systemd-resolved` 的 `Fake-IP` DNS 策略、协议嗅探、`gvisor` TUN（IPv4 + IPv6）和 38 个 `.mrs` 二进制规则集（主要面向中国大陆网络环境）。
 
 ---
@@ -163,7 +162,6 @@ python3 -m unittest discover -s tests -v
 #### 发行包说明
 - **Standard（`dekisugi-linux-amd64-<ver>.tar.gz`）**：内置 AVX2（`GOAMD64=v3`）内核，适用于 Steam Deck 及大多数现代 x86_64 设备。
 - **Compatible（`dekisugi-linux-amd64-<ver>-compatible.tar.gz`）**：内置 `GOAMD64=v1`（无 AVX2）内核，适用于老旧 CPU 或未透传 AVX2 的虚拟机。
-- **Panel-only（`dekisugi-linux-amd64-<ver>_panel.tar.gz`）**：仅包含面板代码、图标、`default.yaml`、`.mrs` 规则和许可文件，用于应用内轻量更新（不停核心）。
 
 #### 快速上手
 1. 下载对应的 `.tar.gz` 发行包（推荐 `.tar.gz` 以保留可执行权限），解压到固定目录（如 `~/Applications/dekisugi`）。

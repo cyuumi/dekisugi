@@ -49,7 +49,7 @@ from dekisugi_app.core.lifecycle import (
 )
 from dekisugi_app.core.update_service import UpdateService
 from dekisugi_app.core.web_server import generate_session_token, start_web_server
-from dekisugi_app.core.yaml_config import get_active_yaml_path, load_settings_global
+from dekisugi_app.core.yaml_config import ensure_config_yaml_exists, get_active_yaml_path, load_settings_global
 from dekisugi_app.steam.gamepad import GamepadController
 from dekisugi_app.ui.advanced_mixin import AdvancedViewMixin
 from dekisugi_app.ui.dashboard_mixin import DashboardMixin
@@ -155,6 +155,7 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
         self.config_dir = os.path.join(self.base_dir, "config")
         self.settings_file = os.path.join(self.config_dir, "settings.json")
         os.makedirs(self.config_dir, exist_ok=True)
+        ensure_config_yaml_exists(self.config_dir)
         self.clash_api = ClashApiClient(self.base_dir)
 
         self._current_nodes_tab = "groups"

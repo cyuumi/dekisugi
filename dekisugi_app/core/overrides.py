@@ -19,6 +19,7 @@ from dekisugi_app.core.compat import test_yaml_config_with_core
 from dekisugi_app.core.custom_nodes import parse_nodes_yaml_file
 from dekisugi_app.core.yaml_config import (
     BLOCK_OVERRIDE_PARTS,
+    ensure_config_yaml_exists,
     extract_external_controller_from_yaml,
     extract_secret_from_yaml,
     format_disabled_overrides_csv,
@@ -293,6 +294,8 @@ def ensure_runtime_config_for_base(base_cfg_path, base_dir=BASE_DIR):
     runtime_path = get_runtime_config_path(base_dir)
     with _OVERRIDES_IO_LOCK:
         try:
+            if base_cfg_path and os.path.basename(base_cfg_path) == "config.yaml" and not os.path.exists(base_cfg_path):
+                ensure_config_yaml_exists(os.path.dirname(base_cfg_path))
             ports_yaml = read_override_part_text("ports", base_dir)
             dns_yaml = read_active_override_part_text("dns", base_dir)
             sniffer_yaml = read_active_override_part_text("sniffer", base_dir)
