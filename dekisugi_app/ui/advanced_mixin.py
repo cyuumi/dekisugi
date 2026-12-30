@@ -614,7 +614,7 @@ class AdvancedViewMixin:
             and norm_c.lower() == c_ctrl.lower()
             and secret_val == c_secret
         ):
-            self._toast("配置无变更 / No changes", allow_system_notify=False, align="left")
+            self._toast("No changes", allow_system_notify=False, align="left")
             return
 
         base_mixed, base_redir, base_tproxy, base_ctrl, base_secret = self._adv_read_base_ports_snapshot(base_dir)
@@ -632,7 +632,7 @@ class AdvancedViewMixin:
 
         new_raw = apply_ports_model_to_override("", model)
         self._adv_set_busy(True, action="save")
-        self._toast("⏳ 正在保存端口配置...", allow_system_notify=False, align="left")
+        self._toast("⏳ Saving port settings...", allow_system_notify=False, align="left")
 
         def _worker():
             ok, err, restarted = apply_override_part_and_reload("ports", new_raw, base_dir)
@@ -646,11 +646,11 @@ class AdvancedViewMixin:
         base_dir = self._adv_base_dir()
         if not has_override_part("ports", base_dir):
             self.refresh_advanced_view()
-            self._toast("当前已为默认 / Default", allow_system_notify=False, align="left")
+            self._toast("Already at default", allow_system_notify=False, align="left")
             return
 
         self._adv_set_busy(True, action="reset")
-        self._toast("⏳ 正在重置端口配置...", allow_system_notify=False, align="left")
+        self._toast("⏳ Resetting port settings...", allow_system_notify=False, align="left")
 
         def _worker():
             ok, err, restarted = apply_override_part_and_reload("ports", "", base_dir)
@@ -665,11 +665,11 @@ class AdvancedViewMixin:
             if hasattr(self, "_schedule_live_metrics_refresh"):
                 self._schedule_live_metrics_refresh(self._is_core_running())
             if is_reset:
-                msg = "已重置为默认 / Reset"
+                msg = "Ports reset to default"
             elif self._is_core_running():
-                msg = "已保存并重启 / Restarted" if restarted else "已保存并重载 / Reloaded"
+                msg = "Ports saved & core restarted" if restarted else "Ports saved & reloaded"
             else:
-                msg = "已保存，下次生效 / Saved"
+                msg = "Ports saved (applies on next start)"
             self._toast(f"✅ {msg}", allow_system_notify=False, align="left")
         else:
             CenterMsgBox.show_error(self, err or "应用端口配置失败。\nFailed to apply ports override.")
@@ -703,7 +703,7 @@ class AdvancedViewMixin:
         self.refresh_advanced_view()
         if ok:
             title = dict((m[0], m[1]) for m in _BLOCK_CARDS_META).get(part, part.upper())
-            msg = f"{title} 覆写已开启 / Enabled" if want_enable else f"{title} 覆写已关闭 / Disabled"
+            msg = f"{title} override enabled" if want_enable else f"{title} override disabled"
             self._toast(f"✅ {msg}", allow_system_notify=False, align="left")
         else:
             CenterMsgBox.show_error(self, err or f"切换 {part} 覆写状态失败。")
@@ -786,9 +786,9 @@ class AdvancedViewMixin:
                     dlg.response(Gtk.ResponseType.OK)
                     self.refresh_advanced_view()
                     if has_content:
-                        self._toast(f"✅ {short_title} 覆写已保存并生效", allow_system_notify=False, align="left")
+                        self._toast(f"✅ {short_title} override saved & applied", allow_system_notify=False, align="left")
                     else:
-                        self._toast(f"✅ 已恢复 {short_title} 默认配置", allow_system_notify=False, align="left")
+                        self._toast(f"✅ {short_title} restored to default", allow_system_notify=False, align="left")
                 else:
                     dlg.set_status(err or "校验失败 / Validation failed", is_error=True)
                 return False
@@ -816,7 +816,7 @@ class AdvancedViewMixin:
             return
         base_dir = self._adv_base_dir()
         self._adv_set_busy(True)
-        self._toast("⏳ 正在清理 DNS 与检测网络状态...", allow_system_notify=False, align="left")
+        self._toast("⏳ Flushing DNS & checking network...", allow_system_notify=False, align="left")
 
         def _worker():
             _flush_linux_dns_caches()
@@ -839,10 +839,10 @@ class AdvancedViewMixin:
     def _adv_on_repair_done(self, running, closed_ok, tun_diag):
         self._adv_set_busy(False)
         if running:
-            suffix = "，已断开旧连接并校准代理" if closed_ok else "，已刷新系统代理"
+            suffix = " (connections closed & proxy recalibrated)" if closed_ok else " (proxy recalibrated)"
         else:
-            suffix = "，已清理残留代理与 DNS 缓存"
-        self._toast(f"✅ 网络修复完成{suffix}", allow_system_notify=False, align="left")
+            suffix = " (stale proxy & DNS cache cleared)"
+        self._toast(f"✅ Network repaired{suffix}", allow_system_notify=False, align="left")
 
         if isinstance(tun_diag, dict) and tun_diag.get("has_conflict"):
             ifaces = ", ".join(tun_diag.get("conflict_ifaces") or [])
@@ -889,7 +889,7 @@ class AdvancedViewMixin:
             return
 
         self._adv_set_busy(True)
-        self._toast("⏳ 正在撤销系统授权... / Revoking system permissions...")
+        self._toast("⏳ Revoking system permissions...")
 
         def _worker():
             tun_was_on = bool(self.settings.get("TunMode", False)) or _is_tun_enabled_in_active_yaml(base_dir)
@@ -917,7 +917,7 @@ class AdvancedViewMixin:
                 self._set_portal_switches_sensitive(True)
             if hasattr(self, "_update_core_status_ui"):
                 self._update_core_status_ui()
-            self._toast("✅ 系统授权已撤销，TUN 与门户检测权限已清理", allow_system_notify=False, align="left")
+            self._toast("✅ System permissions revoked (TUN & Portal Bypass cleared)", allow_system_notify=False, align="left")
         else:
-            self._toast("❌ 撤销授权已取消或失败 / Revocation cancelled or failed", allow_system_notify=False, align="left")
+            self._toast("❌ Permission revocation cancelled or failed", allow_system_notify=False, align="left")
         return False

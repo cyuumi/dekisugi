@@ -313,7 +313,7 @@ class DashboardMixin:
         if self.settings.get("RunMode") == new_mode:
             return
         if getattr(self, '_is_restarting', False):
-            self._toast("⏳ 核心正在重启中，请稍候...")
+            self._toast("⏳ Core is restarting, please wait...")
             return
 
         if new_mode == "native":
@@ -351,13 +351,13 @@ class DashboardMixin:
         self._testing_providers.clear()
         NodeBubbleToolTip.get_instance().hide_tip()
 
-        mode_zh = "原生模式" if new_mode == "native" else "增强模式"
+        mode_en = "Original Mode" if new_mode == "native" else "Enhanced Mode"
         is_running = (getattr(self, '_core_status', '') == "running") or self._is_core_running()
         if is_running:
-            self._toast(f"🔄 已切换至{mode_zh}，正在自动重启核心...")
+            self._toast(f"🔄 Switched to {mode_en}, restarting core...")
             self._on_restart_engine(None)
         else:
-            self._toast(f"✅ 已切换至{mode_zh} (核心未运行)")
+            self._toast(f"✅ Switched to {mode_en} (Core not running)")
             if self._is_nodes_view_active():
                 self._load_nodes_data()
             else:
@@ -627,7 +627,7 @@ class DashboardMixin:
                 if hasattr(self, "_request_stale_structure_refresh"):
                     self._request_stale_structure_refresh()
             self._toast(
-                "✅ 自定义节点已保存并生效" + ("（内核已重载）" if restarted else ""),
+                "✅ Custom nodes saved & applied" + (" (Core reloaded)" if restarted else ""),
                 allow_system_notify=False,
             )
 
@@ -1084,7 +1084,7 @@ class DashboardMixin:
                     log_app_error("_register_in_steam_sync", "Steam did not exit within timeout")
                     if show_toast_on_done:
                         GLib.idle_add(
-                            lambda: self._toast("❌ Steam 未能自动关闭，请手动退出 Steam 后重试 / Please close Steam manually first")
+                            lambda: self._toast("❌ Failed to close Steam automatically, please exit Steam manually")
                         )
                     return False
 
@@ -1106,7 +1106,7 @@ class DashboardMixin:
                 self._save_settings()
                 GLib.idle_add(self._refresh_gamemode_entry_ui, True)
                 if show_toast_on_done:
-                    GLib.idle_add(lambda: self._toast("✅ 已在 Steam 游戏模式中 / Already in Steam GameMode"))
+                    GLib.idle_add(lambda: self._toast("✅ Already in Steam GameMode"))
                 return True
 
             self._ensure_desktop_shortcut()
@@ -1152,7 +1152,7 @@ class DashboardMixin:
                 self._save_settings()
                 GLib.idle_add(self._refresh_gamemode_entry_ui, True)
                 if show_toast_on_done:
-                    GLib.idle_add(lambda: self._toast("✅ 已加入 Steam 游戏模式 / Added to Steam GameMode"))
+                    GLib.idle_add(lambda: self._toast("✅ Added to Steam GameMode"))
                 return True
 
             if show_toast_on_done:
@@ -1179,7 +1179,7 @@ class DashboardMixin:
                     log_app_error("_unregister_from_steam_sync", "Steam did not exit within timeout")
                     if show_toast_on_done:
                         GLib.idle_add(
-                            lambda: self._toast("❌ Steam 未能自动关闭，请手动退出 Steam 后重试 / Please close Steam manually first")
+                            lambda: self._toast("❌ Failed to close Steam automatically, please exit Steam manually")
                         )
                     return False
 
@@ -1194,14 +1194,14 @@ class DashboardMixin:
                 log_app_error("_unregister_from_steam_sync", f"Shortcut still present after removal: {len(remaining)}")
                 GLib.idle_add(self._refresh_gamemode_entry_ui, True)
                 if show_toast_on_done:
-                    GLib.idle_add(lambda: self._toast("❌ 移除失败，快捷方式仍存在 / Removal failed, shortcut still present"))
+                    GLib.idle_add(lambda: self._toast("❌ Removal failed, shortcut still present"))
                 return False
 
             self.settings["GameModeRegistered"] = True
             self._save_settings()
             GLib.idle_add(self._refresh_gamemode_entry_ui, False)
             if show_toast_on_done:
-                GLib.idle_add(lambda: self._toast("✅ 已从 Steam 游戏模式移除 / Removed from Steam GameMode"))
+                GLib.idle_add(lambda: self._toast("✅ Removed from Steam GameMode"))
             return True
         finally:
             self._gamemode_add_busy = False
@@ -1270,7 +1270,7 @@ class DashboardMixin:
             )
             if choice != "ok":
                 return
-        self._toast("⏳ 正在加入 Steam 游戏模式... / Adding to Steam GameMode...")
+        self._toast("⏳ Adding to Steam GameMode...")
         threading.Thread(
             target=lambda: self._register_in_steam_sync(show_toast_on_done=True, allow_shutdown_steam=True),
             daemon=True,
@@ -1280,7 +1280,7 @@ class DashboardMixin:
     def _on_remove_from_gamemode(self, btn=None):
         """Confirm removal of Dekisugi non-Steam shortcut and artwork (closing Steam first if running)."""
         if getattr(self, "_gamemode_add_busy", False):
-            self._toast("⏳ 正在处理 Steam 游戏模式操作，请稍候... / Please wait...")
+            self._toast("⏳ Processing Steam GameMode action, please wait...")
             return
         if not self._is_in_gamemode():
             self._refresh_gamemode_entry_ui(False)
@@ -1309,7 +1309,7 @@ class DashboardMixin:
         if choice != "ok":
             return
 
-        self._toast("⏳ 正在从 Steam 游戏模式移除... / Removing from Steam GameMode...")
+        self._toast("⏳ Removing from Steam GameMode...")
         threading.Thread(target=lambda: self._unregister_from_steam_sync(show_toast_on_done=True), daemon=True).start()
 
 
@@ -1874,7 +1874,7 @@ class DashboardMixin:
                 if is_game_mode_active():
                     self._safe_sync_tun_switches(False)
                     self._set_tun_switches_sensitive(True)
-                    self._toast("需先在桌面模式授权 · Authorize in Desktop Mode first")
+                    self._toast("⚠️ Authorize TUN in Desktop Mode first")
                     return
                 if not check_user_password_set():
                     self._safe_sync_tun_switches(False)
@@ -1902,14 +1902,14 @@ class DashboardMixin:
                 self._tun_busy = True
                 self._set_tun_switches_sensitive(False)
                 self._safe_sync_tun_switches(True)
-                self._toast("⏳ 正在请求 TUN 一次性授权... / Requesting TUN authorization (one-time)...")
+                self._toast("⏳ Requesting one-time TUN authorization...")
 
                 def _auth_and_enable():
                     auth_ok = self._authorize_tun_with_pkexec()
                     if not auth_ok:
                         def _on_auth_fail():
                             self._safe_sync_tun_switches(False)
-                            self._toast("❌ TUN 授权已取消或失败 / TUN authorization cancelled or failed")
+                            self._toast("❌ TUN authorization cancelled or failed")
                             self._tun_busy = False
                             self._set_tun_switches_sensitive(True)
                         GLib.idle_add(_on_auth_fail)
@@ -2890,10 +2890,10 @@ class DashboardMixin:
             GLib.idle_add(lambda: show_password_required_dialog(self, "禁用门户检测", "Portal Bypass"))
             return False
 
-        GLib.idle_add(lambda: self._toast("⏳ 正在请求门户检测一次性授权... / Requesting Portal Bypass authorization (one-time)..."))
+        GLib.idle_add(lambda: self._toast("⏳ Requesting one-time Portal Bypass authorization..."))
         ok = authorize_portal_permissions()
         if not ok:
-            GLib.idle_add(lambda: self._toast("❌ 授权已取消或失败 / Authorization cancelled or failed"))
+            GLib.idle_add(lambda: self._toast("❌ Authorization cancelled or failed"))
         return ok
 
 

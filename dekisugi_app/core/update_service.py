@@ -1205,7 +1205,7 @@ class UpdateService:
             except Exception as ex:
                 if cancel_event.is_set():
                     GLib.idle_add(lambda: (dlg.destroy() or False))
-                    GLib.idle_add(lambda: (win._toast("已取消更新 / Update canceled", allow_system_notify=False) or False))
+                    GLib.idle_add(lambda: (win._toast("Update canceled", allow_system_notify=False) or False))
                     return
                 log_app_error("UpdateService._run_progress_update", ex)
                 err_msg = format_http_error(ex)

@@ -11,15 +11,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added / 新增
 - **Linux ARM64（`aarch64`）发行包与跨架构自更新支持**：新增 `dekisugi-linux-arm64-<ver>.tar.gz`（与 `amd64`、`amd64-compatible` 组成三包发布，取消独立 `_panel` 包）；内置 `EM_AARCH64` ELF 校验与按架构筛选更新包，避免 ARM64 设备误选 `amd64-compatible`。
+  - **Linux ARM64 (`aarch64`) release & arch-aware updater**: Added `dekisugi-linux-arm64-<ver>.tar.gz` (+ `.sha256`) alongside `amd64` and `amd64-compatible` (no separate `_panel` archive), with `EM_AARCH64` ELF validation and strict host-arch asset filtering.
 - **一键撤销系统授权（高级页 + 无头 CLI）**：桌面「高级」页右下角拆分为**网络与权限维护**卡片（上方琥珀色「一键修复网络」+ 下方深红色「撤销系统授权」二次确认），并新增 `python3 dekisugi.py --revoke-permissions`；撤销时自动关闭 TUN 切回系统代理，回收 `bin/mihomo` 的 `setcap` 能力并清理单用户 polkit / NetworkManager 规则。
+  - **One-click system permission revocation (`Advanced` UI + `--revoke-permissions` CLI)**: Split the bottom-right card into **Network & Permissions** (amber Repair Network on top, dark-red Revoke System Auth with confirmation below) and added headless `--revoke-permissions` to disable TUN, run `setcap -r`, and remove single-user polkit/NetworkManager rules.
 
 ### Changed & Improved / 变更与优化
-- **更新弹窗日志排版升级**：对齐 `dekisugiwin` 莫兰迪卡片样式（顶部酒红闪电徽章、暖米色圆角日志卡片、富文本渲染标题/加粗/代码/缩进列表并自动隐藏底部校验和表格、移除闪烁光标）。
+- **更新弹窗日志排版升级 & Toast 提示统一纯英文**：对齐 `dekisugiwin` 莫兰迪卡片样式（顶部酒红闪电徽章、暖米色圆角日志卡片、富文本渲染标题/加粗/代码/缩进列表并自动隐藏底部校验和表格、移除闪烁光标）；将应用内全部 Toast 提示统一为纯英文。
+  - **Polished update changelog dialog & English-only toasts**: Adopted `dekisugiwin`'s Morandi card style (burgundy lightning badge, rich-text Markdown headings/bold/code/indented bullets, hidden checksum provenance table, no blinking cursor) and unified all in-app toast notifications to pure English.
 - **Steam 游戏模式入库重构与 Gamescope 精准识别**：仅在具备 `gamescope-session` 的设备（SteamOS / Bazzite 等）启用自动入库，普通 Ubuntu / Debian 桌面不再自动写入 Steam；移出左侧导航栏入口，改为在「高级 → 游戏模式入库」提供单按钮动态切换（加入 / 移出）并实时监听 `shortcuts.vdf` 变更；从桌面 Steam、大屏幕或 Gamescope 启动均固定进入游戏模式且不干扰桌面托盘；补齐全部 5 张封面与图标资产，改用直接向 Steam 主进程发送 `SIGTERM` 优雅关闭后再写 VDF，解决移出卡死与封面缓存空白问题。
+  - **Gamescope-gated Steam GameMode integration**: Restricted auto-registration to Gamescope-session devices via `is_gamescope_session_supported()`, moved management from the left nav rail into a single dynamic Add/Remove button under **Advanced → Steam GameMode** with live `shortcuts.vdf` watching, made every Steam launch open GameMode independently, added the 5th `<appid>_icon.png` asset, and switched Steam shutdown to direct master-PID `SIGTERM`.
 - **扫码订阅网页莫兰迪化与文档/截图更新**：局域网扫码配置页（主界面、保存结果与错误页）全面采用 Dekisugi 暖莫兰迪配色与内联矢量图标；中英文 [`README.md`](README.md) 补充系统代理模式下运行不读取系统代理应用的启动参数说明与 ARM64 说明，并刷新全部 6 张脱敏截图。
+  - **Morandi LAN QR web UI, docs & screenshots**: Restyled all `18080` QR subscription web pages with Dekisugi's warm Morandi palette and inline vector icons; documented System Proxy per-app launch flags and the ARM64 variant in bilingual [`README.md`](README.md); refreshed all 6 sanitized screenshots.
 
 ### Security & Reliability / 安全与稳定性加固
 - **最小权限 polkit 规则与关键异常日志加固**：将 `99-dekisugi-resolved.rules` 从 `wheel` 组通配符收窄为当前用户 + 5 项精确动作，消除 `mktemp` / `0o755` 临时提权脚本并改用 `0o700` 私有目录与位置参数传递；首次 TUN / 门户检测授权前增加中英双语明细确认弹窗；将核心代理备份、PID 检测、DNS 刷新与更新器关键路径中的静默异常统一接入 `app_error.log`。
+  - **Least-privilege polkit rules & error logging**: Narrowed `99-dekisugi-resolved.rules` from `wheel` wildcard to the current user and 5 exact actions, replaced `mktemp` / `0o755` helpers with `0o700` private dirs and positional argv, added pre-auth disclosure dialogs before first-time TUN / Portal Bypass `pkexec`, and wired critical silent exceptions into `app_error.log`.
 
 ## [1.0.0] - 2026-12-29
 

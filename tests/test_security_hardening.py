@@ -1040,6 +1040,45 @@ class TestSecurityHardening(unittest.TestCase):
                 self.assertNotIn("`", seg)
                 self.assertNotIn("](README.md)", seg)
 
+    def test_all_toast_messages_are_english_only(self):
+        import ast
+
+        cjk_re = re.compile(r"[\u4e00-\u9fff]")
+        py_files = [os.path.join(REPO_ROOT, "dekisugi.py")]
+        pkg_root = os.path.join(REPO_ROOT, "dekisugi_app")
+        for cur, dirs, files in os.walk(pkg_root):
+            dirs[:] = [d for d in dirs if d != "__pycache__"]
+            for fn in sorted(files):
+                if fn.endswith(".py"):
+                    py_files.append(os.path.join(cur, fn))
+
+        checked_funcs = {
+            "_adv_on_ports_applied": {"msg"},
+            "_adv_on_block_toggled_done": {"msg"},
+            "_adv_on_repair_done": {"suffix"},
+            "_set_run_mode": {"mode_en", "mode_zh"},
+        }
+        offenders = []
+        for path in py_files:
+            rel = os.path.relpath(path, REPO_ROOT)
+            with open(path, "r", encoding="utf-8") as f:
+                tree = ast.parse(f.read(), filename=path)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ("_toast", "show_toast"):
+                    arg_src = ast.unparse(node)
+                    if cjk_re.search(arg_src):
+                        offenders.append(f"{rel}:{node.lineno}: {arg_src}")
+                if isinstance(node, ast.FunctionDef) and node.name in checked_funcs:
+                    target_vars = checked_funcs[node.name]
+                    for sub in ast.walk(node):
+                        if isinstance(sub, ast.Assign):
+                            for tgt in sub.targets:
+                                if isinstance(tgt, ast.Name) and tgt.id in target_vars:
+                                    val_src = ast.unparse(sub.value)
+                                    if cjk_re.search(val_src):
+                                        offenders.append(f"{rel}:{sub.lineno} ({node.name}.{tgt.id}): {val_src}")
+        self.assertEqual(offenders, [], "Non-English toast messages found:\n" + "\n".join(offenders))
+
 
 if __name__ == "__main__":
     unittest.main()
