@@ -164,7 +164,7 @@ def _draw_morandi_backdrop(cr, w, h, focus_x=0.5, focus_y=0.38, include_network_
 
 
 def _generate_steam_grid_artwork(base_dir: str, grid_dir: str, appid: int, force: bool = False) -> list:
-    """Render and atomically write the 4 Steam GameMode Grid assets for the given appid."""
+    """Render and atomically write the 5 Steam GameMode Grid assets (including _icon.png) for appid."""
     os.makedirs(grid_dir, exist_ok=True)
     icon_src = os.path.join(base_dir, "dekisugi.png")
     targets = {
@@ -172,6 +172,7 @@ def _generate_steam_grid_artwork(base_dir: str, grid_dir: str, appid: int, force
         "wide": os.path.join(grid_dir, f"{appid}.png"),
         "hero": os.path.join(grid_dir, f"{appid}_hero.png"),
         "logo": os.path.join(grid_dir, f"{appid}_logo.png"),
+        "icon": os.path.join(grid_dir, f"{appid}_icon.png"),
     }
     if not force and all(os.path.exists(p) and os.path.getsize(p) > 512 for p in targets.values()):
         return []
@@ -264,5 +265,24 @@ def _generate_steam_grid_artwork(base_dir: str, grid_dir: str, appid: int, force
         _draw_gradient_pill(cr, tx + 4, 162, 84, 5)
         _draw_artwork_pango_text(cr, "PROXY MANAGER", "Noto Sans SemiBold 21px", tx + 4, 180, w - tx - 24, "left", (0.82, 0.88, 0.94, 0.96), letter_spacing=5.0, shadow=True)
         _save_surface(surf, targets["logo"])
+
+    # 5. Square Shortcut Icon (256x256 RGBA PNG)
+    if force or not (os.path.exists(targets["icon"]) and os.path.getsize(targets["icon"]) > 512):
+        icon_written = False
+        if icon_src and os.path.exists(icon_src):
+            try:
+                pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(icon_src, 256, 256, True)
+                tmp = f"{targets['icon']}.tmp.{os.getpid()}.png"
+                pb.savev(tmp, "png", [], [])
+                os.replace(tmp, targets["icon"])
+                written.append(targets["icon"])
+                icon_written = True
+            except Exception:
+                icon_written = False
+        if not icon_written:
+            surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 256, 256)
+            cr = cairo.Context(surf)
+            _draw_artwork_emblem(cr, icon_src, 128, 128, 212, 124)
+            _save_surface(surf, targets["icon"])
 
     return written

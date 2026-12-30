@@ -144,8 +144,8 @@ def ensure_legacy_override_migrated(base_dir=BASE_DIR):
             try:
                 shutil.copy2(legacy_path, legacy_path + ".legacy_error")
                 os.remove(legacy_path)
-            except Exception:
-                pass
+            except Exception as bk_ex:
+                log_app_error("ensure_legacy_override_migrated.backup", bk_ex)
 
 
 def read_override_part_text(part_name, base_dir=BASE_DIR):
@@ -417,8 +417,8 @@ def _restart_core_via_systemd(base_dir):
             with open(tmp, "w", encoding="utf-8") as f:
                 f.write(f"{time.time():.6f}\n")
             os.replace(tmp, stamp)
-        except Exception:
-            pass
+        except Exception as ex:
+            log_app_error("overrides._mark_intentional_stop", ex)
         try:
             run_user_systemctl(["restart", "dekisugi-core"], check=True, timeout=15)
             return True
@@ -517,8 +517,8 @@ def persist_parts_and_apply(part_names, new_contents, base_dir=BASE_DIR, skip_li
                     try:
                         if os.path.exists(target_path):
                             os.remove(target_path)
-                    except Exception:
-                        pass
+                    except Exception as ex:
+                        log_app_error(f"overrides.remove_part({part})", ex)
 
             disabled_set = get_disabled_override_parts(base_dir)
             disabled_changed = False

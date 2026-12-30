@@ -1663,6 +1663,12 @@ button.btn-repair image {
     color: #FFFFFF;
 }
 
+.adv-section-divider {
+    background-color: #E2DFD8;
+    min-height: 1px;
+    margin: 2px 0px;
+}
+
 button.eye-btn-closed {
     background-image: none;
     background-color: #527B5C;
@@ -3561,6 +3567,7 @@ switch.card-mini-switch slider { min-width: 12px; min-height: 12px; border-radiu
 .override-block-chip switch.override-block-switch:hover { background-color: #7A8796; }
 .override-block-chip switch.override-block-switch:checked { background-color: #5EA36E; border-color: rgba(255, 255, 255, 0.25); }
 button.btn-repair { background-color: #B87B3B; border: 1px solid #201C30; border-radius: 8px; padding: 2px 12px; min-height: 26px; }
+.adv-section-divider { background-color: #E2DFD8; min-height: 1px; margin: 2px 0px; }
 button.eye-btn-closed { background-color: #527B5C; border: 1px solid #201C30; border-radius: 6px; }
 button.eye-btn-open { background-color: #923D4D; border: 1px solid #201C30; border-radius: 6px; }
 switch.green-switch:checked { background-color: #527B5C; border-color: #3F6146; }
@@ -3586,6 +3593,12 @@ SVG_LINK = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewB
 
 
 SVG_WRENCH = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24"><path fill="none" stroke="{COLOR}" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>'
+
+
+SVG_SHIELD_OFF = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24"><path fill="none" stroke="{COLOR}" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19.69 14a6.9 6.9 0 0 0 .31-2V5l-8-3-3.16 1.18M4.73 4.73 4 5v7c0 6 8 10 8 10a20.29 20.29 0 0 0 5.62-4.38M2 2l20 20"/></svg>'
+
+
+SVG_TRASH = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24"><path fill="none" stroke="{COLOR}" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 6h18M8 6V4h8v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m5 5v6m4-6v6"/></svg>'
 
 
 SVG_EYE_OPEN = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24"><path fill="none" stroke="{COLOR}" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3" fill="none" stroke="{COLOR}" stroke-width="2"/></svg>'

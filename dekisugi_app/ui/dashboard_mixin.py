@@ -5,7 +5,6 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import urllib.request
@@ -27,10 +26,15 @@ from dekisugi_app.common.constants import (
 )
 from dekisugi_app.common.system_linux import (
     CORE_LIFECYCLE_LOCK,
+    NM_CONNECTIVITY_CONF_PATH,
+    POLKIT_NM_RELOAD_RULE_PATH,
+    POLKIT_RESOLVED_RULE_PATH,
     _flush_linux_dns_caches,
     _is_proc_alive_and_not_zombie,
     _list_mihomo_pids,
     apply_system_proxy_port,
+    authorize_portal_permissions,
+    authorize_tun_permissions,
     check_user_password_set,
     clear_system_proxy_completely,
     detect_linux_tun_conflicts,
@@ -80,8 +84,11 @@ from dekisugi_app.steam.vdf_shortcuts import (
     _find_dekisugi_steam_shortcuts,
     _get_steam_userdata_config_dirs,
     _is_steam_client_running,
+    _remove_shortcut_from_vdf,
+    _shutdown_steam_client_gracefully,
     _sync_existing_steam_shortcut_paths,
     _write_shortcut_directly_to_vdf,
+    is_gamescope_session_supported,
 )
 from dekisugi_app.ui.custom_nodes_dialog import CustomNodesDialog
 from dekisugi_app.ui.dialogs import CenterMsgBox, CodeEditorDialog, show_password_required_dialog
@@ -183,6 +190,50 @@ class DashboardMixin:
             self._config_monitor.connect("changed", _on_dir_changed)
         except Exception as e:
             log_app_error("_init_config_file_watcher", e)
+
+
+    def _init_steam_shortcuts_watcher(self):
+        """Watch Steam userdata/<uid>/config directories for shortcuts.vdf changes in real time."""
+        if getattr(self, "is_game_mode", False) or not is_gamescope_session_supported():
+            return
+        if not hasattr(self, "_steam_shortcut_monitors") or self._steam_shortcut_monitors is None:
+            self._steam_shortcut_monitors = {}
+        try:
+            for cfg_dir in _get_steam_userdata_config_dirs():
+                if cfg_dir in self._steam_shortcut_monitors:
+                    continue
+                gdir = Gio.File.new_for_path(cfg_dir)
+                mon = gdir.monitor_directory(Gio.FileMonitorFlags.NONE, None)
+
+                def _on_steam_dir_changed(_mon, gfile, other_file, _event_type):
+                    bname = gfile.get_basename() if gfile else ""
+                    oname = other_file.get_basename() if other_file else ""
+                    if bname != "shortcuts.vdf" and oname != "shortcuts.vdf":
+                        return
+                    old_id = getattr(self, "_steam_vdf_debounce_id", None)
+                    if old_id:
+                        try:
+                            GLib.source_remove(old_id)
+                        except Exception:
+                            pass
+
+                    def _debounced():
+                        self._steam_vdf_debounce_id = None
+                        def _probe():
+                            try:
+                                in_gm = self._is_in_gamemode()
+                                GLib.idle_add(self._refresh_gamemode_entry_ui, in_gm)
+                            except Exception as ex:
+                                log_app_error("_steam_shortcuts_watcher.probe", ex)
+                        threading.Thread(target=_probe, daemon=True).start()
+                        return False
+
+                    self._steam_vdf_debounce_id = GLib.timeout_add(250, _debounced)
+
+                mon.connect("changed", _on_steam_dir_changed)
+                self._steam_shortcut_monitors[cfg_dir] = mon
+        except Exception as e:
+            log_app_error("_init_steam_shortcuts_watcher", e)
 
 
     def _apply_disk_url_to_entry(self, entry, new_val, snapshot_idx, force_overwrite):
@@ -990,48 +1041,88 @@ class DashboardMixin:
 
 
     def _refresh_gamemode_entry_ui(self, in_gamemode=None):
-        """根据当前是否已加入 Steam/GameMode，动态显隐桌面端“加入游戏模式”导航按钮。"""
+        """Sync Steam GameMode card state in the Desktop Advanced tab."""
         if getattr(self, "is_game_mode", False):
             return False
-        if in_gamemode is None:
-            in_gamemode = self._is_in_gamemode()
-        has_steam = bool(_get_steam_userdata_config_dirs())
-        should_show = (not in_gamemode) and has_steam
-
-        btn = getattr(self, "btn_nav_gamemode", None)
-        if btn:
-            if should_show:
-                btn.set_no_show_all(False)
-                btn.show_all()
-            else:
-                btn.hide()
-                btn.set_no_show_all(True)
-
+        if hasattr(self, "_adv_refresh_gamemode_card"):
+            self._adv_refresh_gamemode_card(in_gamemode)
         return False
 
 
-    def _register_in_steam_sync(self, show_toast_on_done=True):
-        """将 Dekisugi (Name=Dekisugi) 注册进 Steam 非游戏应用并生成 4 件套封面，返回是否成功。"""
+    def _write_steam_gamemode_desktop_entry(self, icon_256: str) -> str:
+        """Write a dedicated config/Dekisugi-Steam.desktop entry with --gamemode and 256px icon."""
+        desktop_path = os.path.join(self.config_dir, "Dekisugi-Steam.desktop")
+        os.makedirs(self.config_dir, exist_ok=True)
+        content = (
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            "Name=Dekisugi\n"
+            "Comment=Dekisugi Proxy Manager (GameMode)\n"
+            f'Exec={sys.executable} "{MAIN_SCRIPT}" --gamemode\n'
+            f"Icon={icon_256}\n"
+            "Terminal=false\n"
+            "Categories=Network;\n"
+        )
+        with open(desktop_path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(content)
+        os.chmod(desktop_path, 0o755)
+        return desktop_path
+
+
+    def _register_in_steam_sync(self, show_toast_on_done=True, allow_shutdown_steam=False):
+        """Register Dekisugi (--gamemode) into Steam with all 5 grid/icon assets."""
         if getattr(self, "_gamemode_add_busy", False):
             return False
         self._gamemode_add_busy = True
+        GLib.idle_add(self._refresh_gamemode_entry_ui)
         try:
-            self._ensure_desktop_shortcut()
             script_path = MAIN_SCRIPT
             icon_256 = _ensure_cached_icon_256(self.base_dir)
-            desktop_file = os.path.expanduser("~/.local/share/applications/Dekisugi.desktop")
 
+            if allow_shutdown_steam and _is_steam_client_running():
+                if not _shutdown_steam_client_gracefully(timeout_sec=12.0):
+                    log_app_error("_register_in_steam_sync", "Steam did not exit within timeout")
+                    if show_toast_on_done:
+                        GLib.idle_add(
+                            lambda: self._toast("❌ Steam 未能自动关闭，请手动退出 Steam 后重试 / Please close Steam manually first")
+                        )
+                    return False
+
+            steam_running = _is_steam_client_running()
+            existing = _find_dekisugi_steam_shortcuts()
+            if existing:
+                if not steam_running:
+                    for cfg_dir in {d for d, _, _ in existing}:
+                        try:
+                            _sync_existing_steam_shortcut_paths(cfg_dir, script_path, icon_256)
+                        except Exception as e:
+                            log_app_error("_sync_existing_steam_shortcut_paths", e)
+                for cfg_dir, appid, _ in existing:
+                    try:
+                        _generate_steam_grid_artwork(self.base_dir, os.path.join(cfg_dir, "grid"), appid, force=True)
+                    except Exception as e:
+                        log_app_error("_generate_steam_grid_artwork", e)
+                self.settings["GameModeRegistered"] = True
+                self._save_settings()
+                GLib.idle_add(self._refresh_gamemode_entry_ui, True)
+                if show_toast_on_done:
+                    GLib.idle_add(lambda: self._toast("✅ 已在 Steam 游戏模式中 / Already in Steam GameMode"))
+                return True
+
+            self._ensure_desktop_shortcut()
+            steam_desktop_file = ""
             registered = []
-            if _is_steam_client_running():
+            if steam_running:
                 clean_env = _clean_subprocess_env()
                 launched = False
-                if os.path.exists(desktop_file):
+                steam_desktop_file = self._write_steam_gamemode_desktop_entry(icon_256)
+                if os.path.exists(steam_desktop_file):
                     try:
-                        subprocess.Popen(["steamos-add-to-steam", desktop_file], env=clean_env)
+                        subprocess.Popen(["steamos-add-to-steam", steam_desktop_file], env=clean_env)
                         launched = True
                     except FileNotFoundError:
                         try:
-                            encoded = urllib.parse.quote(desktop_file, safe="")
+                            encoded = urllib.parse.quote(steam_desktop_file, safe="")
                             subprocess.Popen(["xdg-open", f"steam://addnonsteamgame/{encoded}"], env=clean_env)
                             launched = True
                         except Exception as e:
@@ -1061,25 +1152,70 @@ class DashboardMixin:
                 self._save_settings()
                 GLib.idle_add(self._refresh_gamemode_entry_ui, True)
                 if show_toast_on_done:
-                    GLib.idle_add(lambda: self._toast("✅ Added to GameMode (Dekisugi) with artwork"))
+                    GLib.idle_add(lambda: self._toast("✅ 已加入 Steam 游戏模式 / Added to Steam GameMode"))
                 return True
 
             if show_toast_on_done:
-                if os.path.exists(desktop_file):
+                if steam_desktop_file and os.path.exists(steam_desktop_file):
                     GLib.idle_add(lambda: self._toast("⚠️ Sent add request to Steam, please refresh library"))
                 else:
-                    GLib.idle_add(lambda: self._toast("❌ Failed to create desktop shortcut"))
+                    GLib.idle_add(lambda: self._toast("❌ Failed to register in Steam"))
             GLib.idle_add(self._refresh_gamemode_entry_ui)
             return False
         finally:
             self._gamemode_add_busy = False
+            GLib.idle_add(self._refresh_gamemode_entry_ui)
+
+
+    def _unregister_from_steam_sync(self, show_toast_on_done=True) -> bool:
+        """Close Steam gracefully if running, remove Dekisugi from shortcuts.vdf and clean its 5 grid PNGs."""
+        if getattr(self, "_gamemode_add_busy", False):
+            return False
+        self._gamemode_add_busy = True
+        GLib.idle_add(self._refresh_gamemode_entry_ui)
+        try:
+            if _is_steam_client_running():
+                if not _shutdown_steam_client_gracefully(timeout_sec=12.0):
+                    log_app_error("_unregister_from_steam_sync", "Steam did not exit within timeout")
+                    if show_toast_on_done:
+                        GLib.idle_add(
+                            lambda: self._toast("❌ Steam 未能自动关闭，请手动退出 Steam 后重试 / Please close Steam manually first")
+                        )
+                    return False
+
+            for cfg_dir in _get_steam_userdata_config_dirs():
+                try:
+                    _remove_shortcut_from_vdf(cfg_dir)
+                except Exception as e:
+                    log_app_error("_unregister_from_steam_sync_vdf", e)
+
+            remaining = _find_dekisugi_steam_shortcuts()
+            if remaining:
+                log_app_error("_unregister_from_steam_sync", f"Shortcut still present after removal: {len(remaining)}")
+                GLib.idle_add(self._refresh_gamemode_entry_ui, True)
+                if show_toast_on_done:
+                    GLib.idle_add(lambda: self._toast("❌ 移除失败，快捷方式仍存在 / Removal failed, shortcut still present"))
+                return False
+
+            self.settings["GameModeRegistered"] = True
+            self._save_settings()
+            GLib.idle_add(self._refresh_gamemode_entry_ui, False)
+            if show_toast_on_done:
+                GLib.idle_add(lambda: self._toast("✅ 已从 Steam 游戏模式移除 / Removed from Steam GameMode"))
+            return True
+        finally:
+            self._gamemode_add_busy = False
+            GLib.idle_add(self._refresh_gamemode_entry_ui)
 
 
     def _auto_setup_gamemode_bg(self):
-        """解压后首次运行自动注册进 GameMode 并补齐封面；若用户曾在 GameMode 删掉则不再强行复活。"""
+        """Sync desktop shortcut; auto-register into Steam only on Gamescope-session devices."""
         def run():
             try:
                 self._ensure_desktop_shortcut()
+                if not is_gamescope_session_supported():
+                    GLib.idle_add(self._refresh_gamemode_entry_ui, False)
+                    return
                 cfg_dirs = _get_steam_userdata_config_dirs()
                 if not cfg_dirs:
                     GLib.idle_add(self._refresh_gamemode_entry_ui, False)
@@ -1117,12 +1253,64 @@ class DashboardMixin:
 
 
     def _on_add_to_gamemode(self, btn):
-        """将 Dekisugi 添加为 Steam 非游戏应用并生成 4 件套封面，以便在 GameMode 中启动"""
+        """Add Dekisugi (--gamemode) as a non-Steam app with all 5 grid/icon assets."""
         if getattr(self, "_gamemode_add_busy", False):
             self._toast("⏳ Adding to GameMode, please wait...")
             return
-        self._toast("⏳ Adding to GameMode & generating artwork...")
-        threading.Thread(target=lambda: self._register_in_steam_sync(show_toast_on_done=True), daemon=True).start()
+        if _is_steam_client_running():
+            choice = CenterMsgBox.show_ok_cancel(
+                self,
+                "检测到 Steam 正在运行，加入游戏模式需要先关闭 Steam，完成后重新打开 Steam 即可生效。\n"
+                "是否继续？\n\n"
+                "Steam is currently running and will be closed first before adding Dekisugi to GameMode. "
+                "Reopen Steam afterward to apply.\n"
+                "Continue?",
+                title="加入游戏模式 / Add to GameMode",
+                icon="warning",
+            )
+            if choice != "ok":
+                return
+        self._toast("⏳ 正在加入 Steam 游戏模式... / Adding to Steam GameMode...")
+        threading.Thread(
+            target=lambda: self._register_in_steam_sync(show_toast_on_done=True, allow_shutdown_steam=True),
+            daemon=True,
+        ).start()
+
+
+    def _on_remove_from_gamemode(self, btn=None):
+        """Confirm removal of Dekisugi non-Steam shortcut and artwork (closing Steam first if running)."""
+        if getattr(self, "_gamemode_add_busy", False):
+            self._toast("⏳ 正在处理 Steam 游戏模式操作，请稍候... / Please wait...")
+            return
+        if not self._is_in_gamemode():
+            self._refresh_gamemode_entry_ui(False)
+            return
+
+        if _is_steam_client_running():
+            msg = (
+                "检测到 Steam 正在运行，移出游戏模式需要先关闭 Steam。\n"
+                "移出后下次启动不会自动重新添加，是否继续？\n\n"
+                "Steam is currently running and will be closed first before removing Dekisugi from GameMode.\n"
+                "It will not be auto-re-added on launch. Continue?"
+            )
+        else:
+            msg = (
+                "确认从 Steam 移出 Dekisugi？\n"
+                "移出后下次启动不会自动重新添加，可随时在此手动加回。\n\n"
+                "Remove Dekisugi from Steam GameMode?\n"
+                "It will not be auto-re-added on launch."
+            )
+        choice = CenterMsgBox.show_ok_cancel(
+            self,
+            msg,
+            title="移出游戏模式 / Remove from GameMode",
+            icon="warning",
+        )
+        if choice != "ok":
+            return
+
+        self._toast("⏳ 正在从 Steam 游戏模式移除... / Removing from Steam GameMode...")
+        threading.Thread(target=lambda: self._unregister_from_steam_sync(show_toast_on_done=True), daemon=True).start()
 
 
     def _is_core_running(self):
@@ -1469,39 +1657,8 @@ class DashboardMixin:
 
 
     def _authorize_tun_with_pkexec(self) -> bool:
-        """Grant cap_net_admin,cap_net_bind_service on bin/mihomo and polkit rule for resolved once via pkexec."""
-        ensure_mihomo_executable(self.base_dir)
-        bin_path = os.path.join(self.base_dir, "bin", "mihomo")
-        if not os.path.exists(bin_path):
-            return False
-        helper = tempfile.mktemp(prefix="dekisugi_tun_", suffix=".sh")
-        try:
-            with open(helper, "w", encoding="utf-8") as f:
-                f.write(
-                    "#!/bin/bash\n"
-                    'BIN="$1"\n'
-                    'setcap cap_net_admin,cap_net_bind_service=+ep "$BIN"\n'
-                    "mkdir -p /etc/polkit-1/rules.d/ 2>/dev/null || true\n"
-                    "cat > /etc/polkit-1/rules.d/99-dekisugi-resolved.rules << 'EOFRULE'\n"
-                    "polkit.addRule(function(action, subject) {\n"
-                    '    if (action.id.indexOf("org.freedesktop.resolve1.") == 0 && subject.isInGroup("wheel")) {\n'
-                    "        return polkit.Result.YES;\n"
-                    "    }\n"
-                    "});\n"
-                    "EOFRULE\n"
-                )
-            os.chmod(helper, 0o755)
-            subprocess.run(["pkexec", "bash", helper, bin_path], env=_clean_subprocess_env(), check=True)
-            return self._is_tun_ready()
-        except Exception as e:
-            log_app_error("_authorize_tun_with_pkexec", e)
-            return False
-        finally:
-            if os.path.exists(helper):
-                try:
-                    os.remove(helper)
-                except Exception:
-                    pass
+        """Grant cap_net_admin,cap_net_bind_service on bin/mihomo and minimal resolved polkit rule via pkexec."""
+        return authorize_tun_permissions(self.base_dir)
 
 
     def _hot_toggle_tun_worker(self, is_enable, force_restart=False):
@@ -1722,6 +1879,24 @@ class DashboardMixin:
                 if not check_user_password_set():
                     self._safe_sync_tun_switches(False)
                     show_password_required_dialog(self, "TUN 模式", "TUN Mode")
+                    return
+
+                bin_path = os.path.join(self.base_dir, "bin", "mihomo")
+                choice = CenterMsgBox.show_ok_cancel(
+                    self,
+                    "即将请求一次管理员授权（pkexec），用于以下最小权限变更：\n"
+                    f"• 为内核赋予网络能力：setcap cap_net_admin,cap_net_bind_service=+ep {bin_path}\n"
+                    f"• 写入仅限当前用户及 5 项 resolve1 操作的规则：{POLKIT_RESOLVED_RULE_PATH}\n\n"
+                    "之后可随时在「高级 → 撤销系统授权」或执行 python3 dekisugi.py --revoke-permissions 一键收回。\n\n"
+                    "One-time administrator authorization (pkexec) will apply:\n"
+                    f"• Grant net capabilities: setcap cap_net_admin,cap_net_bind_service=+ep {bin_path}\n"
+                    f"• Write a single-user, 5-action resolved polkit rule: {POLKIT_RESOLVED_RULE_PATH}\n\n"
+                    "Revoke anytime via Advanced → Revoke System Auth or --revoke-permissions.",
+                    title="TUN 授权说明 / TUN Authorization Notice",
+                    icon="warning",
+                )
+                if choice != "ok":
+                    self._safe_sync_tun_switches(False)
                     return
 
                 self._tun_busy = True
@@ -2664,20 +2839,40 @@ class DashboardMixin:
                 self._safe_sync_tun_switches(is_enable)
 
 
-    def _ensure_nm_permissions(self):
-        target = "/etc/NetworkManager/conf.d/99-dekisugi-connectivity.conf"
-        has_file = os.path.exists(target) and os.access(target, os.W_OK)
-        
-        has_polkit = False
-        try:
-            # 检查当前进程是否已被允许免密重载 NetworkManager
-            subprocess.run(["pkcheck", "--action-id", "org.freedesktop.NetworkManager.reload", "--process", str(os.getpid())], 
-                           check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            has_polkit = True
-        except subprocess.CalledProcessError:
-            pass
+    def _confirm_portal_auth_if_needed(self) -> bool:
+        if self._is_nm_ready():
+            return True
+        if is_game_mode_active():
+            CenterMsgBox.show_warning(
+                self,
+                "「禁用门户检测」需要一次性管理员授权（仅桌面模式可弹出授权框）。\n"
+                "请先切回桌面模式点击授权一次，默认系统代理模式不受影响。\n\n"
+                "Portal Bypass requires a one-time administrator authorization in Desktop Mode.\n"
+                "Please switch to Desktop Mode to authorize once first; System Proxy mode still works normally.",
+                title="需要桌面模式授权 / Desktop Authorization Required",
+            )
+            return False
+        if not check_user_password_set():
+            show_password_required_dialog(self, "禁用门户检测", "Portal Bypass")
+            return False
+        choice = CenterMsgBox.show_ok_cancel(
+            self,
+            "即将请求一次管理员授权（pkexec），用于以下最小权限变更：\n"
+            f"• 创建并归属当前用户：{NM_CONNECTIVITY_CONF_PATH}\n"
+            f"• 写入仅限当前用户重载 NetworkManager 的规则：{POLKIT_NM_RELOAD_RULE_PATH}\n\n"
+            "之后可随时在「高级 → 撤销系统授权」或执行 python3 dekisugi.py --revoke-permissions 一键收回。\n\n"
+            "One-time administrator authorization (pkexec) will apply:\n"
+            f"• Create user-owned file: {NM_CONNECTIVITY_CONF_PATH}\n"
+            f"• Write a single-user NetworkManager.reload rule: {POLKIT_NM_RELOAD_RULE_PATH}\n\n"
+            "Revoke anytime via Advanced → Revoke System Auth or --revoke-permissions.",
+            title="门户检测授权说明 / Portal Bypass Authorization",
+            icon="warning",
+        )
+        return choice == "ok"
 
-        if has_file and has_polkit:
+
+    def _ensure_nm_permissions(self):
+        if self._is_nm_ready():
             return True
 
         if is_game_mode_active():
@@ -2695,36 +2890,11 @@ class DashboardMixin:
             GLib.idle_add(lambda: show_password_required_dialog(self, "禁用门户检测", "Portal Bypass"))
             return False
 
-        # 清理之前的临时脚本（如果由于权限取消导致遗留）
-        subprocess.run("rm -f /tmp/dekisugi_fixconn_*.sh", shell=True, stderr=subprocess.DEVNULL)
-
-        # 使用 polkit 请求一次永久写入权限，仿照 TUN 模式
         GLib.idle_add(lambda: self._toast("⏳ 正在请求门户检测一次性授权... / Requesting Portal Bypass authorization (one-time)..."))
-        helper = tempfile.mktemp(prefix="dekisugi_fixconn_", suffix=".sh")
-        user = os.environ.get('USER')
-        with open(helper, "w") as f:
-            f.write(f"#!/bin/bash\n"
-                    f"mkdir -p /etc/NetworkManager/conf.d\n"
-                    f"touch {target}\n"
-                    f"chown {user} {target}\n"
-                    f"mkdir -p /etc/polkit-1/rules.d/ 2>/dev/null || true\n"
-                    f"cat > /etc/polkit-1/rules.d/99-dekisugi-nm-reload.rules << 'EOFRULE'\n"
-                    f"polkit.addRule(function(action, subject) {{\n"
-                    f"    if (action.id == \"org.freedesktop.NetworkManager.reload\" && subject.user == \"{user}\") {{\n"
-                    f"        return polkit.Result.YES;\n"
-                    f"    }}\n"
-                    f"}});\n"
-                    f"EOFRULE\n")
-        os.chmod(helper, 0o755)
-        try:
-            subprocess.run(["pkexec", "bash", helper], env=_clean_subprocess_env(), check=True)
-            return True
-        except subprocess.CalledProcessError:
+        ok = authorize_portal_permissions()
+        if not ok:
             GLib.idle_add(lambda: self._toast("❌ 授权已取消或失败 / Authorization cancelled or failed"))
-            return False
-        finally:
-            if os.path.exists(helper):
-                os.remove(helper)
+        return ok
 
 
     def _is_portal_disabled(self):
@@ -2833,10 +3003,13 @@ class DashboardMixin:
     def _on_portal_switch_toggled(self, switch, pspec):
         if getattr(self, "_portal_updating", False) or getattr(self, "_portal_busy", False):
             return
+        is_disabled = switch.get_active()
+        if not self._confirm_portal_auth_if_needed():
+            self._safe_sync_portal_switches(not is_disabled)
+            return
         self._portal_busy = True
         self._set_portal_switches_sensitive(False)
         self._update_portal_status_label("processing")
-        is_disabled = switch.get_active()
         
         def run():
             try:
@@ -2943,6 +3116,8 @@ NotShowIn=gamescope;SteamOS;
 
 
     def _on_fix_conn(self, btn=None):
+        if not self._confirm_portal_auth_if_needed():
+            return
         def run():
             if not self._ensure_nm_permissions():
                 return
@@ -2960,6 +3135,8 @@ NotShowIn=gamescope;SteamOS;
 
 
     def _on_restore_conn(self, btn=None):
+        if not self._confirm_portal_auth_if_needed():
+            return
         def run():
             if not self._ensure_nm_permissions():
                 return

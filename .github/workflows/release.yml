@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release tag to package (e.g. v1.0.0)'
+        description: 'Release tag to package (e.g. v1.0.1)'
         required: true
-        default: 'v1.0.0'
+        default: 'v1.0.1'
       mihomo_tag:
         description: 'Stable Mihomo tag (pinned default v1.19.34; set latest to track upstream)'
         required: false
@@ -41,7 +41,7 @@ jobs:
       - name: Verify repository hygiene and leak-free configs
         run: python3 .github/scripts/package_release.py --check-only
 
-      - name: Fetch verified Mihomo, Zashboard & Geo data and package dual archives
+      - name: Fetch verified Mihomo, Zashboard & Geo data and package triple archives
         run: |
           python3 .github/scripts/package_release.py \
             --version "${TARGET_VERSION}" \
@@ -73,13 +73,14 @@ jobs:
               "",
               "### Open-Source Build Provenance & Checksums",
               "",
-              "> Both Linux release archives below bundle ``dekisugi.py`` cleanly from this repository alongside unmodified upstream ``MetaCubeX/mihomo``, ``Zephyruso/zashboard``, and ``MetaCubeX/meta-rules-dat`` verified against SHA-256 digests and ``bin/mihomo -t config/default.yaml``.",
+              "> All three Linux release archives below bundle ``dekisugi.py`` cleanly from this repository alongside unmodified upstream ``MetaCubeX/mihomo``, ``Zephyruso/zashboard``, and ``MetaCubeX/meta-rules-dat`` verified against SHA-256 digests, ELF architecture headers (including ``EM_AARCH64``), and ``bin/mihomo -t config/default.yaml``.",
               "",
               "| Artifact / Upstream Component | Version / Architecture | SHA-256 |",
               "| --- | --- | --- |",
               f"| ``dekisugi-linux-amd64-{ver}.tar.gz`` | Standard (x86_64 AVX2 CPUs, Mihomo ``{mf['MihomoTag']}`` v3) | ``{mf['StandardTarSha256']}`` |",
               f"| ``dekisugi-linux-amd64-{ver}-compatible.tar.gz`` | Compatible (x86_64 non-AVX2 CPUs, Mihomo ``{mf['MihomoTag']}`` v1) | ``{mf['CompatTarSha256']}`` |",
-              f"| Upstream [Mihomo](https://github.com/MetaCubeX/mihomo/releases/tag/{mf['MihomoTag']}) | ``{mf['MihomoTag']}`` | Standard ``.gz``: ``{mf['MihomoStdGzSha256']}``<br>Compatible ``.gz``: ``{mf['MihomoCmpGzSha256']}`` |",
+              f"| ``dekisugi-linux-arm64-{ver}.tar.gz`` | ARM64 (aarch64 CPUs, Mihomo ``{mf['MihomoTag']}`` arm64) | ``{mf['Arm64TarSha256']}`` |",
+              f"| Upstream [Mihomo](https://github.com/MetaCubeX/mihomo/releases/tag/{mf['MihomoTag']}) | ``{mf['MihomoTag']}`` | Standard ``.gz``: ``{mf['MihomoStdGzSha256']}``<br>Compatible ``.gz``: ``{mf['MihomoCmpGzSha256']}``<br>ARM64 ``.gz``: ``{mf['MihomoArm64GzSha256']}`` |",
               f"| Upstream [Zashboard](https://github.com/Zephyruso/zashboard/releases/tag/{mf['ZashboardTag']}) | ``{mf['ZashboardTag']}`` | ``dist.zip``: ``{mf['ZashboardZipSha256']}`` |",
               f"| Upstream [meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat/releases/tag/{mf['GeoDataTag']}) | ``{mf['GeoDataTag']}`` | ``geoip.metadb``: ``{mf['GeoIpSha256']}``<br>``GeoSite.dat``: ``{mf['GeoSiteSha256']}`` |",
           ])
@@ -92,6 +93,8 @@ jobs:
               mf["StandardTar"] + ".sha256",
               mf["CompatTar"],
               mf["CompatTar"] + ".sha256",
+              mf["Arm64Tar"],
+              mf["Arm64Tar"] + ".sha256",
           ]
           repo = os.environ["GITHUB_REPOSITORY"]
           sha = os.environ["GITHUB_SHA"]

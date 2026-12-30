@@ -15,6 +15,7 @@ from dekisugi_app.common.constants import (
     _clean_subprocess_env,
     cleanup_leftover_update_artifacts,
     is_game_mode_active,
+    is_real_gamescope_session,
     log_app_error,
     trim_memory,
 )
@@ -31,7 +32,6 @@ from dekisugi_app.common.theme import (
     CSS_GAME_MODE,
     SVG_ADVANCED,
     SVG_DASHBOARD,
-    SVG_GAMEPAD,
     SVG_NODES,
     SVG_UPDATE,
     SVG_WEBUI,
@@ -97,9 +97,11 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
 
         if self.is_game_mode:
             self.set_title("Dekisugi GameMode")
+            is_real_gamescope = is_real_gamescope_session()
 
-            # 同步 XRandR 分辨率到物理屏，避免 Xwayland 保留旧模式
-            self._set_xrandr_resolution(phys_w, phys_h)
+            if is_real_gamescope:
+                # 同步 XRandR 分辨率到物理屏，避免 Xwayland 保留旧模式
+                self._set_xrandr_resolution(phys_w, phys_h)
 
             display = Gdk.Display.get_default()
             if display:
@@ -118,17 +120,19 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
             self._verify_adapt_timer = None
             self._screen_readapt_timer = None
             self._last_display_sig = self._get_display_signature()
-            GLib.timeout_add(150, self._poll_drm_display_change)
 
-            # 显式设置窗口物理尺寸，避免纵横比继承错误
-            self.set_default_size(phys_w, phys_h)
-            self.resize(phys_w, phys_h)
-
-            # 真实 Gamescope 下全屏；桌面预览时按普通窗口自适应
-            if (os.environ.get("XDG_CURRENT_DESKTOP") == "gamescope" or os.environ.get("SteamTenfoot") == "1") and os.environ.get("DEKISUGI_TEST_GAMEMODE") != "1":
+            if is_real_gamescope:
+                GLib.timeout_add(150, self._poll_drm_display_change)
+                # 显式设置窗口物理尺寸，避免纵横比继承错误
+                self.set_default_size(phys_w, phys_h)
+                self.resize(phys_w, phys_h)
                 self.fullscreen()
                 self._is_fs = True
             else:
+                win_w = min(1280, max(960, phys_w - 80))
+                win_h = min(800, max(640, phys_h - 80))
+                self.set_default_size(win_w, win_h)
+                self.resize(win_w, win_h)
                 self.set_resizable(True)
                 self._is_fs = False
         else:
@@ -185,6 +189,8 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
         self._user_stopping_or_restarting = False
         self._last_core_running = False
         self._config_debounce_id = None
+        self._steam_shortcut_monitors = {}
+        self._steam_vdf_debounce_id = None
         self._setup_system_event_monitors()
 
         self.settings = self._load_settings()
@@ -199,10 +205,7 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
             self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK)
             
             # 仅真实 Gamescope/Big Picture 隐藏鼠标指针
-            is_real_gamescope = (
-                os.environ.get("XDG_CURRENT_DESKTOP") == "gamescope" or 
-                os.environ.get("SteamTenfoot") == "1"
-            ) and os.environ.get("DEKISUGI_TEST_GAMEMODE") != "1"
+            is_real_gamescope = is_real_gamescope_session()
             
             if is_real_gamescope:
                 def _apply_blank_cursor(widget, *args):
@@ -359,6 +362,8 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
         self._sync_all_files_from_disk(force_overwrite=True)
         self._sync_all_system_toggles()
         self._init_config_file_watcher()
+        if not self.is_game_mode:
+            self._init_steam_shortcuts_watcher()
         self._start_core_status_monitor()
 
         # 同步出站模式；托盘静默启动时延迟到打开面板或节点页再构建节点树
@@ -529,6 +534,10 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
         def _bg_metrics():
             try:
                 self._schedule_live_metrics_refresh(self._is_core_running())
+                if not self.is_game_mode:
+                    GLib.idle_add(self._init_steam_shortcuts_watcher)
+                    in_gm = self._is_in_gamemode()
+                    GLib.idle_add(self._refresh_gamemode_entry_ui, in_gm)
             except Exception:
                 pass
         threading.Thread(target=_bg_metrics, daemon=True).start()
@@ -629,6 +638,20 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
                 pass
         if hasattr(self, "_dbus_subs"):
             self._dbus_subs.clear()
+        vdf_tid = getattr(self, "_steam_vdf_debounce_id", None)
+        if vdf_tid:
+            try:
+                GLib.source_remove(vdf_tid)
+            except Exception:
+                pass
+            self._steam_vdf_debounce_id = None
+        for mon in list((getattr(self, "_steam_shortcut_monitors", None) or {}).values()):
+            try:
+                mon.cancel()
+            except Exception:
+                pass
+        if hasattr(self, "_steam_shortcut_monitors") and isinstance(self._steam_shortcut_monitors, dict):
+            self._steam_shortcut_monitors.clear()
 
 
     def _on_web_config_applied(self, mode, status):
@@ -873,11 +896,6 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
 
         spacer = Gtk.Box()
         nav_rail.pack_start(spacer, True, True, 0)
-
-        self.btn_nav_gamemode = NavRailButton("游戏模式", "Steam", SVG_GAMEPAD, lambda _: self._on_add_to_gamemode(None), is_action=True)
-        self.btn_nav_gamemode.set_no_show_all(True)
-        self.btn_nav_gamemode.hide()
-        nav_rail.pack_start(self.btn_nav_gamemode, False, False, 0)
 
         nav_rail.pack_start(self.btn_nav_webui, False, False, 0)
         nav_rail.pack_start(self.btn_nav_update, False, False, 0)
@@ -1192,7 +1210,7 @@ def main():
     
     args = parser.parse_args()
     if args.gamemode:
-        os.environ["DEKISUGI_TEST_GAMEMODE"] = "1"
+        os.environ["DEKISUGI_FORCE_GAMEMODE"] = "1"
     
     if args.update:
         settings = load_settings_global()

@@ -7,11 +7,16 @@ from dekisugi_app.common.constants import BASE_DIR
 from dekisugi_app.common.system_linux import (
     _flush_linux_dns_caches,
     apply_system_proxy_port,
+    check_user_password_set,
     clear_system_proxy_completely,
     detect_linux_tun_conflicts,
+    inspect_elevated_permissions,
+    revoke_system_permissions,
 )
-from dekisugi_app.common.theme import SVG_EYE_CLOSED, SVG_EYE_OPEN, SVG_WRENCH
+from dekisugi_app.common.theme import SVG_EYE_CLOSED, SVG_EYE_OPEN, SVG_GAMEPAD, SVG_SHIELD_OFF, SVG_TRASH, SVG_WRENCH
 from dekisugi_app.core.clash_api import _ctrl_api_simple
+from dekisugi_app.core.lifecycle import _disable_tun_and_switch_to_system_proxy
+from dekisugi_app.steam.vdf_shortcuts import _get_steam_userdata_config_dirs, is_gamescope_session_supported
 from dekisugi_app.core.overrides import (
     apply_override_part_and_reload,
     has_override_part,
@@ -20,6 +25,7 @@ from dekisugi_app.core.overrides import (
     set_override_part_enabled_and_reload,
 )
 from dekisugi_app.core.yaml_config import (
+    _is_tun_enabled_in_active_yaml,
     _parse_yaml_scalar,
     _try_get_top_level_scalar_raw,
     extract_external_controller_from_yaml,
@@ -40,7 +46,7 @@ from dekisugi_app.core.yaml_merge import (
     try_normalize_port_input,
 )
 from dekisugi_app.ui.gtk_compat import Gdk, Gtk, Pango, GLib
-from dekisugi_app.ui.dialogs import CenterMsgBox
+from dekisugi_app.ui.dialogs import CenterMsgBox, show_password_required_dialog
 from dekisugi_app.ui.code_editor import YamlEditorDialog
 from dekisugi_app.ui.widgets import NodeBubbleToolTip, render_svg_surface
 
@@ -79,6 +85,7 @@ class AdvancedViewMixin:
         self._adv_busy = False
         self._adv_syncing_switches = False
         self._adv_secret_visible = False
+        self._adv_gm_is_added = False
         self._adv_committed = ("7890", "", "", "127.0.0.1:9090", "")
         self._adv_block_widgets = {}
 
@@ -89,8 +96,8 @@ class AdvancedViewMixin:
         root.set_margin_top(6)
         root.set_margin_bottom(10)
 
-        # 左栏：端口与控制接口
-        left_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        # 左栏：端口与控制接口（及 Gamescope 环境下的 Steam 游戏模式入库卡片）
+        left_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         left_col.set_hexpand(True)
         self._adv_left_col = left_col
 
@@ -98,21 +105,15 @@ class AdvancedViewMixin:
         content_ports.set_spacing(0)
         content_ports.set_margin_start(16)
         content_ports.set_margin_end(16)
-        content_ports.set_margin_top(16)
+        content_ports.set_margin_top(14)
         content_ports.set_margin_bottom(12)
+        self._adv_content_ports = content_ports
 
-        form_ports = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=25)
-        self._adv_entry_mixed = self._adv_add_inline_field(form_ports, "Mixed Port:", "")
-        self._adv_entry_redir = self._adv_add_inline_field(form_ports, "Redir Port:", "")
-        self._adv_entry_tproxy = self._adv_add_inline_field(form_ports, "TProxy Port:", "")
-        self._adv_entry_ctrl = self._adv_add_inline_field(form_ports, "UI Controller:", "")
-
-        # Secret + Eye toggle button
+        row_mixed, self._adv_entry_mixed = self._adv_make_inline_field_row("Mixed Port:", "")
+        row_redir, self._adv_entry_redir = self._adv_make_inline_field_row("Redir Port:", "")
+        row_tproxy, self._adv_entry_tproxy = self._adv_make_inline_field_row("TProxy Port:", "")
+        row_ctrl, self._adv_entry_ctrl = self._adv_make_inline_field_row("UI Controller:", "")
         secret_row = self._adv_make_inline_secret_row()
-        form_ports.pack_start(secret_row, False, False, 0)
-        content_ports.pack_start(form_ports, False, False, 0)
-
-        content_ports.pack_start(Gtk.Box(), True, True, 0)
 
         btn_row_ports = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         btn_row_ports.set_homogeneous(True)
@@ -124,9 +125,36 @@ class AdvancedViewMixin:
         )
         btn_row_ports.pack_start(self._adv_btn_save_ports, True, True, 0)
         btn_row_ports.pack_start(self._adv_btn_reset_ports, True, True, 0)
-        content_ports.pack_start(btn_row_ports, False, False, 0)
+
+        port_rows = (row_mixed, row_redir, row_tproxy, row_ctrl, secret_row, btn_row_ports)
+        for idx, row_widget in enumerate(port_rows):
+            if idx > 0:
+                sp = Gtk.Box()
+                sp.set_size_request(-1, 6)
+                content_ports.pack_start(sp, True, True, 0)
+            content_ports.pack_start(row_widget, False, False, 0)
 
         left_col.pack_start(overlay_ports, True, True, 0)
+
+        overlay_gm, content_gm, _ = self._make_card_container("游戏模式入库 / Steam GameMode")
+        self._adv_overlay_gamemode = overlay_gm
+        content_gm.set_spacing(6)
+        content_gm.set_margin_start(16)
+        content_gm.set_margin_end(16)
+        content_gm.set_margin_top(14)
+        content_gm.set_margin_bottom(12)
+
+        self._adv_btn_gm_action = self._adv_make_action_btn(
+            "加入游戏模式",
+            "Add to GameMode",
+            "btn-success",
+            SVG_GAMEPAD,
+            self._adv_on_gm_action,
+        )
+        content_gm.pack_start(self._adv_btn_gm_action, False, False, 0)
+        overlay_gm.set_no_show_all(True)
+        overlay_gm.hide()
+        left_col.pack_start(overlay_gm, False, False, 0)
 
         # 右栏：配置块覆写与网络修复
         right_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -156,16 +184,17 @@ class AdvancedViewMixin:
         content_blocks.pack_start(grid, False, False, 0)
         right_col.pack_start(overlay_blocks, False, False, 0)
 
-        # Bottom Card: Network Repair
-        overlay_repair, content_repair, _ = self._make_card_container("网络与连接修复 / Network Repair")
-        content_repair.set_spacing(8)
+        # Bottom Card: Network Repair & System Auth Revocation
+        overlay_repair, content_repair, _ = self._make_card_container("网络与权限维护 / Network & Permissions")
+        content_repair.set_spacing(6)
         content_repair.set_margin_start(16)
         content_repair.set_margin_end(16)
-        content_repair.set_margin_top(16)
+        content_repair.set_margin_top(14)
         content_repair.set_margin_bottom(12)
+
         lbl_repair_desc = Gtk.Label(
-            label="遇到局域网/手机互联失败、切换异常或代理残留时，一键刷新 DNS、断开旧连接并校准系统代理。\n"
-            "Flush DNS, close old connections, and recalibrate proxy when LAN/device sharing or mode switching fails."
+            label="刷新 DNS、断开旧连接并校准代理（不断开 Wi-Fi）。\n"
+            "Flush DNS, reset old connections, and recalibrate proxy."
         )
         lbl_repair_desc.get_style_context().add_class("field-label-en")
         lbl_repair_desc.set_xalign(0.0)
@@ -173,34 +202,55 @@ class AdvancedViewMixin:
         lbl_repair_desc.set_line_wrap(True)
         lbl_repair_desc.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
         lbl_repair_desc.set_width_chars(30)
-        lbl_repair_desc.set_max_width_chars(38)
-        lbl_repair_desc.set_margin_top(0)
-        content_repair.pack_start(lbl_repair_desc, True, True, 0)
+        lbl_repair_desc.set_max_width_chars(44)
+        content_repair.pack_start(lbl_repair_desc, False, False, 0)
 
-        self._adv_btn_repair = Gtk.Button()
-        self._adv_btn_repair.get_style_context().add_class("btn-repair")
-        self._adv_btn_repair.set_size_request(-1, 39)
-        rep_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        rep_inner.set_halign(Gtk.Align.CENTER)
-        surf = render_svg_surface(SVG_WRENCH, "#FFFFFF", 16)
-        if surf is not None:
-            rep_inner.pack_start(Gtk.Image.new_from_surface(surf), False, False, 0)
-        rep_txt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        rzh = Gtk.Label(label="一键修复网络")
-        rzh.get_style_context().add_class("btn-lbl-zh")
-        ren = Gtk.Label(label="Repair Network")
-        ren.get_style_context().add_class("btn-lbl-en")
-        rep_txt.pack_start(rzh, False, False, 0)
-        rep_txt.pack_start(ren, False, False, 0)
-        rep_inner.pack_start(rep_txt, False, False, 0)
-        self._adv_btn_repair.add(rep_inner)
-        self._adv_btn_repair.connect("clicked", self._adv_on_repair_network)
+        self._adv_btn_repair = self._adv_make_action_btn(
+            "一键修复网络",
+            "Repair Network",
+            "btn-repair",
+            SVG_WRENCH,
+            self._adv_on_repair_network,
+        )
         content_repair.pack_start(self._adv_btn_repair, False, False, 0)
+
+        content_repair.pack_start(Gtk.Box(), True, True, 0)
+
+        divider = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        divider.get_style_context().add_class("adv-section-divider")
+        divider.set_size_request(-1, 1)
+        content_repair.pack_start(divider, False, False, 2)
+
+        content_repair.pack_start(Gtk.Box(), True, True, 0)
+
+        lbl_revoke_desc = Gtk.Label(
+            label="撤销 setcap 与 polkit/NM 规则，同时关闭 TUN 切回系统代理。\n"
+            "Revoke setcap & polkit/NM rules and disable TUN mode."
+        )
+        lbl_revoke_desc.get_style_context().add_class("field-label-en")
+        lbl_revoke_desc.set_xalign(0.0)
+        lbl_revoke_desc.set_valign(Gtk.Align.CENTER)
+        lbl_revoke_desc.set_line_wrap(True)
+        lbl_revoke_desc.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        lbl_revoke_desc.set_width_chars(30)
+        lbl_revoke_desc.set_max_width_chars(44)
+        content_repair.pack_start(lbl_revoke_desc, False, False, 0)
+
+        self._adv_btn_revoke = self._adv_make_action_btn(
+            "撤销系统授权",
+            "Revoke System Auth",
+            "btn-danger",
+            SVG_SHIELD_OFF,
+            self._adv_on_revoke_permissions,
+        )
+        content_repair.pack_start(self._adv_btn_revoke, False, False, 0)
 
         adv_bottom_sg = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.VERTICAL)
         adv_bottom_sg.add_widget(self._adv_btn_save_ports)
         adv_bottom_sg.add_widget(self._adv_btn_reset_ports)
+        adv_bottom_sg.add_widget(self._adv_btn_gm_action)
         adv_bottom_sg.add_widget(self._adv_btn_repair)
+        adv_bottom_sg.add_widget(self._adv_btn_revoke)
 
         right_col.pack_start(overlay_repair, True, True, 0)
 
@@ -210,7 +260,31 @@ class AdvancedViewMixin:
         self.refresh_advanced_view()
         return root
 
-    def _adv_add_inline_field(self, parent_box, label_text, placeholder=""):
+    def _adv_make_action_btn(self, zh_text, en_text, style_class, svg_markup, handler):
+        btn = Gtk.Button()
+        btn.get_style_context().add_class(style_class)
+        btn.set_size_request(-1, 39)
+        inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        inner.set_halign(Gtk.Align.CENTER)
+        surf = render_svg_surface(svg_markup, "#FFFFFF", 16)
+        img = Gtk.Image.new_from_surface(surf) if surf is not None else Gtk.Image()
+        inner.pack_start(img, False, False, 0)
+        txt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        lbl_zh = Gtk.Label(label=zh_text)
+        lbl_zh.get_style_context().add_class("btn-lbl-zh")
+        lbl_en = Gtk.Label(label=en_text)
+        lbl_en.get_style_context().add_class("btn-lbl-en")
+        txt.pack_start(lbl_zh, False, False, 0)
+        txt.pack_start(lbl_en, False, False, 0)
+        inner.pack_start(txt, False, False, 0)
+        btn._icon_img = img
+        btn._lbl_zh = lbl_zh
+        btn._lbl_en = lbl_en
+        btn.add(inner)
+        btn.connect("clicked", handler)
+        return btn
+
+    def _adv_make_inline_field_row(self, label_text, placeholder=""):
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         lbl = Gtk.Label(label=label_text)
         lbl.get_style_context().add_class("adv-field-label")
@@ -224,6 +298,10 @@ class AdvancedViewMixin:
         entry.set_hexpand(True)
         self._adv_bind_port_entry_keys(entry)
         row.pack_start(entry, True, True, 0)
+        return row, entry
+
+    def _adv_add_inline_field(self, parent_box, label_text, placeholder=""):
+        row, entry = self._adv_make_inline_field_row(label_text, placeholder)
         parent_box.pack_start(row, False, False, 0)
         return entry
 
@@ -413,11 +491,75 @@ class AdvancedViewMixin:
 
         if hasattr(self, "refresh_custom_nodes_entry_state"):
             self.refresh_custom_nodes_entry_state()
+        self._adv_refresh_gamemode_card()
+
+    def _adv_refresh_gamemode_card(self, in_gamemode=None):
+        """Show the Steam GameMode card only on Gamescope-session devices with Steam userdata."""
+        overlay = getattr(self, "_adv_overlay_gamemode", None)
+        if overlay is None:
+            return False
+        supported = is_gamescope_session_supported() and bool(_get_steam_userdata_config_dirs())
+        if not supported:
+            overlay.hide()
+            overlay.set_no_show_all(True)
+            return False
+
+        overlay.set_no_show_all(False)
+        overlay.show_all()
+
+        if in_gamemode is None:
+            added = bool(self._is_in_gamemode()) if hasattr(self, "_is_in_gamemode") else False
+        else:
+            added = bool(in_gamemode)
+        self._adv_gm_is_added = added
+        busy = bool(getattr(self, "_adv_busy", False) or getattr(self, "_gamemode_add_busy", False))
+
+        btn = getattr(self, "_adv_btn_gm_action", None)
+        if btn is not None:
+            ctx = btn.get_style_context()
+            if added:
+                ctx.remove_class("btn-success")
+                ctx.add_class("btn-danger")
+                icon_svg = SVG_TRASH
+                lbl_zh, lbl_en = ("移出游戏模式", "Remove from GameMode")
+            else:
+                ctx.remove_class("btn-danger")
+                ctx.add_class("btn-success")
+                icon_svg = SVG_GAMEPAD
+                lbl_zh, lbl_en = ("加入游戏模式", "Add to GameMode")
+            if hasattr(btn, "_icon_img") and btn._icon_img is not None:
+                surf = render_svg_surface(icon_svg, "#FFFFFF", 16)
+                if surf is not None:
+                    btn._icon_img.set_from_surface(surf)
+            if busy:
+                btn.set_sensitive(False)
+                if hasattr(btn, "_lbl_zh"):
+                    btn._lbl_zh.set_text("处理中...")
+                if hasattr(btn, "_lbl_en"):
+                    btn._lbl_en.set_text("Processing...")
+            else:
+                btn.set_sensitive(True)
+                if hasattr(btn, "_lbl_zh"):
+                    btn._lbl_zh.set_text(lbl_zh)
+                if hasattr(btn, "_lbl_en"):
+                    btn._lbl_en.set_text(lbl_en)
+        return False
+
+    def _adv_on_gm_action(self, _btn):
+        if getattr(self, "_adv_busy", False) or getattr(self, "_gamemode_add_busy", False):
+            return
+        if getattr(self, "_adv_gm_is_added", False):
+            if hasattr(self, "_on_remove_from_gamemode"):
+                self._on_remove_from_gamemode(None)
+        else:
+            if hasattr(self, "_on_add_to_gamemode"):
+                self._on_add_to_gamemode(None)
 
     def _adv_set_busy(self, busy, action=None):
         self._adv_busy = busy
-        for w in (self._adv_btn_save_ports, self._adv_btn_reset_ports, self._adv_btn_repair):
+        for w in (self._adv_btn_save_ports, self._adv_btn_reset_ports, self._adv_btn_repair, self._adv_btn_revoke):
             w.set_sensitive(not busy)
+        self._adv_refresh_gamemode_card(in_gamemode=getattr(self, "_adv_gm_is_added", None))
         for entry in (
             self._adv_entry_mixed,
             self._adv_entry_redir,
@@ -711,4 +853,71 @@ class AdvancedViewMixin:
                 f"Detected active virtual interfaces with IP forwarding enabled: {ifaces}.",
                 title="网络接口冲突提示 / Virtual NIC Notice",
             )
+        return False
+
+    def _adv_on_revoke_permissions(self, _btn):
+        if self._adv_busy:
+            return
+        base_dir = self._adv_base_dir()
+        info = inspect_elevated_permissions(base_dir)
+        if not info.get("has_any"):
+            CenterMsgBox.show_info(
+                self,
+                "当前未检测到已授予的系统权限或规则文件（setcap / polkit / NetworkManager）。\n\n"
+                "No elevated permissions or system rule files are currently installed.",
+                title="无需撤销 / Nothing to Revoke",
+            )
+            return
+
+        bullet_list = "\n".join(f"• {p}" for p in info.get("present_paths", []))
+        choice = CenterMsgBox.show_ok_cancel(
+            self,
+            "将通过一次管理员授权（pkexec）移除以下系统权限与规则：\n"
+            f"{bullet_list}\n\n"
+            "如果当前开启了 TUN 模式，会先自动关闭并切回系统代理模式；之后的系统代理模式仍可正常使用。\n\n"
+            "The following elevated permissions and rules will be removed via pkexec:\n"
+            f"{bullet_list}\n\n"
+            "TUN Mode (if active) will be disabled and switched to System Proxy mode first.",
+            title="确认撤销系统授权 / Confirm Revoke Auth",
+            icon="warning",
+        )
+        if choice != "ok":
+            return
+
+        if not check_user_password_set():
+            show_password_required_dialog(self, "撤销系统授权", "Revoke System Auth")
+            return
+
+        self._adv_set_busy(True)
+        self._toast("⏳ 正在撤销系统授权... / Revoking system permissions...")
+
+        def _worker():
+            tun_was_on = bool(self.settings.get("TunMode", False)) or _is_tun_enabled_in_active_yaml(base_dir)
+            if tun_was_on:
+                _disable_tun_and_switch_to_system_proxy(base_dir)
+            ok = revoke_system_permissions(base_dir=base_dir)
+            GLib.idle_add(self._adv_on_revoke_done, ok, tun_was_on)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _adv_on_revoke_done(self, ok, tun_was_on):
+        self._adv_set_busy(False)
+        if tun_was_on:
+            self.settings["TunMode"] = False
+            if hasattr(self, "_save_settings"):
+                self._save_settings()
+            if hasattr(self, "_safe_sync_tun_switches"):
+                self._safe_sync_tun_switches(False)
+        if hasattr(self, "_set_tun_switches_sensitive"):
+            self._set_tun_switches_sensitive(True)
+        if ok:
+            if hasattr(self, "_safe_sync_portal_switches"):
+                self._safe_sync_portal_switches(False)
+            if hasattr(self, "_set_portal_switches_sensitive"):
+                self._set_portal_switches_sensitive(True)
+            if hasattr(self, "_update_core_status_ui"):
+                self._update_core_status_ui()
+            self._toast("✅ 系统授权已撤销，TUN 与门户检测权限已清理", allow_system_notify=False, align="left")
+        else:
+            self._toast("❌ 撤销授权已取消或失败 / Revocation cancelled or failed", allow_system_notify=False, align="left")
         return False

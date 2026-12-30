@@ -3,7 +3,7 @@
 Check source hygiene and assemble triple-variant Linux release archives for Dekisugi:
   - dekisugi-linux-amd64-<ver>.tar.gz             (Standard, GOAMD64=v3 AVX2 mihomo)
   - dekisugi-linux-amd64-<ver>-compatible.tar.gz  (Compatible, GOAMD64=v1 mihomo)
-  - dekisugi-linux-amd64-<ver>_panel.tar.gz       (Panel-only light update, no core/GeoData/Zashboard)
+  - dekisugi-linux-arm64-<ver>.tar.gz             (ARM64 / aarch64 mihomo)
 """
 
 DEFAULT_MIHOMO_TAG = "v1.19.34"
@@ -15,9 +15,11 @@ import gzip
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tarfile
@@ -461,6 +463,19 @@ def _create_deterministic_targz(stage_root: str, folder_name: str, out_tar_path:
     return sha
 
 
+def _verify_elf_machine(bin_path: str, expected_e_machine: int, label: str) -> None:
+    size = os.path.getsize(bin_path)
+    if size <= 102400:
+        raise RuntimeError(f"Mihomo binary for {label} is unexpectedly small ({size} bytes)")
+    with open(bin_path, "rb") as f:
+        hdr = f.read(20)
+    if len(hdr) < 20 or hdr[:4] != b"\x7fELF" or hdr[5] != 1:
+        raise RuntimeError(f"Mihomo binary for {label} is not a valid little-endian ELF executable")
+    actual = struct.unpack("<H", hdr[18:20])[0]
+    if actual != expected_e_machine:
+        raise RuntimeError(f"ELF e_machine mismatch for {label}: expected {expected_e_machine}, got {actual}")
+
+
 def _copy_base_tree(root: str, dst: str) -> None:
     os.makedirs(dst, exist_ok=True)
     for fname in ("dekisugi.py", "qrcodegen.py", "dekisugi.png", "Start_Dekisugi.sh", "Dekisugi.desktop", "README.md", "CHANGELOG.md", "LICENSE", "THIRD_PARTY_NOTICES.md"):
@@ -506,6 +521,7 @@ def package_releases(root: str, version: str, mihomo_tag: str, zashboard_tag: st
 
     m_std_asset = _find_asset(mihomo_rel, f"mihomo-linux-amd64-{m_tag}.gz")
     m_cmp_asset = _find_asset(mihomo_rel, f"mihomo-linux-amd64-compatible-{m_tag}.gz")
+    m_arm64_asset = _find_asset(mihomo_rel, f"mihomo-linux-arm64-{m_tag}.gz")
     z_asset = _find_asset(zash_rel, "dist.zip")
     geoip_asset = _find_asset(geo_rel, "geoip.metadb")
     geosite_asset = _find_asset(geo_rel, "GeoSite.dat")
@@ -516,12 +532,14 @@ def package_releases(root: str, version: str, mihomo_tag: str, zashboard_tag: st
 
         m_std_gz = os.path.join(dl, m_std_asset["name"])
         m_cmp_gz = os.path.join(dl, m_cmp_asset["name"])
+        m_arm64_gz = os.path.join(dl, m_arm64_asset["name"])
         z_zip = os.path.join(dl, "dist.zip")
         geoip_f = os.path.join(dl, "geoip.metadb")
         geosite_f = os.path.join(dl, "GeoSite.dat")
 
         m_std_sha = _download_asset(m_std_asset, m_std_gz)
         m_cmp_sha = _download_asset(m_cmp_asset, m_cmp_gz)
+        m_arm64_sha = _download_asset(m_arm64_asset, m_arm64_gz)
         z_sha = _download_asset(z_asset, z_zip)
         geoip_sha = _download_asset(geoip_asset, geoip_f)
         geosite_sha = _download_asset(geosite_asset, geosite_f)
@@ -536,12 +554,23 @@ def package_releases(root: str, version: str, mihomo_tag: str, zashboard_tag: st
         if not os.path.isfile(os.path.join(zash_src, "index.html")):
             raise RuntimeError(f"Zashboard archive missing index.html under {zash_src}")
 
+        host_mach = (platform.machine() or "").strip().lower()
+        host_is_arm64 = host_mach in ("aarch64", "arm64", "armv8l", "armv8b")
+        host_e_machine = 183 if host_is_arm64 else 62
+        host_runner_gz = m_arm64_gz if host_is_arm64 else m_cmp_gz
+        host_runner_bin = os.path.join(tmp, "host_mihomo")
+        with gzip.open(host_runner_gz, "rb") as gzf, open(host_runner_bin, "wb") as bf:
+            shutil.copyfileobj(gzf, bf)
+        os.chmod(host_runner_bin, 0o755)
+        _verify_elf_machine(host_runner_bin, host_e_machine, "host_runner")
+
         variants = [
-            ("standard", f"dekisugi-linux-amd64-{ver}", m_std_gz),
-            ("compatible", f"dekisugi-linux-amd64-{ver}-compatible", m_cmp_gz),
+            ("standard", f"dekisugi-linux-amd64-{ver}", m_std_gz, 62),
+            ("compatible", f"dekisugi-linux-amd64-{ver}-compatible", m_cmp_gz, 62),
+            ("arm64", f"dekisugi-linux-arm64-{ver}", m_arm64_gz, 183),
         ]
         built = {}
-        for key, folder_name, gz_path in variants:
+        for key, folder_name, gz_path, expected_e_machine in variants:
             stage = os.path.join(tmp, f"stage_{key}")
             _copy_base_tree(root, stage)
             os.makedirs(os.path.join(stage, "bin"), exist_ok=True)
@@ -549,18 +578,26 @@ def package_releases(root: str, version: str, mihomo_tag: str, zashboard_tag: st
             with gzip.open(gz_path, "rb") as gzf, open(bin_path, "wb") as bf:
                 shutil.copyfileobj(gzf, bf)
             os.chmod(bin_path, 0o755)
+            _verify_elf_machine(bin_path, expected_e_machine, key)
             shutil.copy2(geoip_f, os.path.join(stage, "config", "geoip.metadb"))
             shutil.copy2(geosite_f, os.path.join(stage, "config", "GeoSite.dat"))
             shutil.copytree(zash_src, os.path.join(stage, "config", "Web", "Zash"))
 
             test_cfg = os.path.join(tmp, f"test_cfg_{key}")
             shutil.copytree(os.path.join(stage, "config"), test_cfg)
-            res = subprocess.run([bin_path, "-d", test_cfg, "-f", os.path.join(test_cfg, "config.yaml"), "-t"], capture_output=True, text=True)
-            if res.returncode != 0:
-                if res.returncode in (-4, 132) and key == "standard":
-                    print(f"[warn] Host CPU cannot run standard GOAMD64=v3 binary for -t check (rc={res.returncode})")
-                else:
-                    raise RuntimeError(f"mihomo -t failed for {key}: {res.stdout}\n{res.stderr}")
+            if expected_e_machine != host_e_machine:
+                res = subprocess.run([host_runner_bin, "-d", test_cfg, "-f", os.path.join(test_cfg, "config.yaml"), "-t"], capture_output=True, text=True)
+                if res.returncode != 0:
+                    raise RuntimeError(f"Cross-arch config validation failed for {key}: {res.stdout}\n{res.stderr}")
+                arch_name = "EM_AARCH64" if expected_e_machine == 183 else "EM_X86_64"
+                print(f"[verified] {key} ELF ({arch_name}) + config validated via host mihomo -t")
+            else:
+                res = subprocess.run([bin_path, "-d", test_cfg, "-f", os.path.join(test_cfg, "config.yaml"), "-t"], capture_output=True, text=True)
+                if res.returncode != 0:
+                    if res.returncode in (-4, 132) and key == "standard":
+                        print(f"[warn] Host CPU cannot run standard GOAMD64=v3 binary for -t check (rc={res.returncode})")
+                    else:
+                        raise RuntimeError(f"mihomo -t failed for {key}: {res.stdout}\n{res.stderr}")
 
             out_tar = os.path.abspath(os.path.join(out_dir, f"{folder_name}.tar.gz"))
             tar_sha = _create_deterministic_targz(stage, folder_name, out_tar)
@@ -573,9 +610,12 @@ def package_releases(root: str, version: str, mihomo_tag: str, zashboard_tag: st
             "StandardTarSha256": built["standard"][1],
             "CompatTar": built["compatible"][0],
             "CompatTarSha256": built["compatible"][1],
+            "Arm64Tar": built["arm64"][0],
+            "Arm64TarSha256": built["arm64"][1],
             "MihomoTag": m_tag,
             "MihomoStdGzSha256": m_std_sha,
             "MihomoCmpGzSha256": m_cmp_sha,
+            "MihomoArm64GzSha256": m_arm64_sha,
             "ZashboardTag": z_tag,
             "ZashboardZipSha256": z_sha,
             "GeoDataTag": g_tag,
@@ -591,7 +631,7 @@ def package_releases(root: str, version: str, mihomo_tag: str, zashboard_tag: st
 def main():
     parser = argparse.ArgumentParser(description="Dekisugi Linux release hygiene check & packager")
     parser.add_argument("--check-only", action="store_true", help="Run hygiene/leak/syntax checks only")
-    parser.add_argument("--version", default="v1.0.0")
+    parser.add_argument("--version", default="v1.0.1")
     parser.add_argument("--mihomo-tag", default=DEFAULT_MIHOMO_TAG)
     parser.add_argument("--zashboard-tag", default="")
     parser.add_argument("--geo-tag", default="latest")

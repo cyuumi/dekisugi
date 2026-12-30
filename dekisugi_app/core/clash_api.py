@@ -11,7 +11,7 @@ import urllib.request
 import urllib.parse
 import urllib.error
 
-from dekisugi_app.common.constants import BASE_DIR
+from dekisugi_app.common.constants import BASE_DIR, log_app_error
 from dekisugi_app.core.yaml_config import get_configured_controller_port, get_configured_secret
 
 
@@ -335,8 +335,8 @@ class ClashApiClient:
                         with open(tmp_f, "w", encoding="utf-8", newline="") as f:
                             f.write(new_raw)
                         os.replace(tmp_f, cfg_file)
-            except Exception:
-                pass
+            except Exception as ex:
+                log_app_error("ClashApiClient.set_mode.persist", ex)
             if callback:
                 _glib_idle_add(callback, res is not None)
         threading.Thread(target=worker, daemon=True).start()

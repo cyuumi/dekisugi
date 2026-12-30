@@ -24,6 +24,7 @@ import unittest
 from unittest import mock
 
 from dekisugi_app.common import constants, system_linux
+from dekisugi_app.core import compat, update_service
 from dekisugi_app.core.clash_api import ProxyPreloadCache
 from dekisugi_app.core.overrides import ensure_runtime_config_for_base
 from dekisugi_app.core.update_service import UpdateService
@@ -711,6 +712,282 @@ class TestSecurityHardening(unittest.TestCase):
         self.assertNotIn("set_tooltip_text", ref_src)
         self.assertNotIn("lbl_custom_count.hide()", ref_src)
         self.assertIn("lbl_custom_count.show()", ref_src)
+
+    def test_pkexec_polkit_hardening_and_revoke_permissions(self):
+        # Unix username validation rejects shell/JS injection patterns
+        for ok_name in ("deck", "tobise-claw8", "user_1.a", "_svc"):
+            self.assertEqual(system_linux.validate_unix_username(ok_name), ok_name)
+        for bad_name in ("", "root;id", "a b", "$(whoami)", "-bad", "UPPER", "a" * 40, 'x"y'):
+            with self.assertRaises(ValueError):
+                system_linux.validate_unix_username(bad_name)
+
+        # Minimal resolved polkit rule: single user + exact 5 actions, no wheel or wildcard prefix
+        res_rule = system_linux.build_resolved_polkit_rule("deck")
+        self.assertNotIn("wheel", res_rule)
+        self.assertNotIn('indexOf("org.freedesktop.resolve1.")', res_rule)
+        self.assertIn('subject.user == "deck"', res_rule)
+        for act in system_linux.RESOLVED_ALLOWED_ACTIONS:
+            self.assertIn(f'"{act}"', res_rule)
+        self.assertEqual(len(system_linux.RESOLVED_ALLOWED_ACTIONS), 5)
+
+        nm_rule = system_linux.build_nm_reload_polkit_rule("deck")
+        self.assertIn('"org.freedesktop.NetworkManager.reload"', nm_rule)
+        self.assertIn('subject.user == "deck"', nm_rule)
+        self.assertNotIn("wheel", nm_rule)
+
+        # Helper scripts pass paths/user via positional argv and harden permissions
+        tun_script = system_linux.build_tun_auth_script("deck")
+        self.assertIn('BIN="${1:-}"', tun_script)
+        self.assertIn('setcap cap_net_admin,cap_net_bind_service=+ep "$BIN"', tun_script)
+        self.assertIn("chmod 0644 /etc/polkit-1/rules.d/99-dekisugi-resolved.rules", tun_script)
+        self.assertNotIn("wheel", tun_script)
+        self.assertNotIn('indexOf("org.freedesktop.resolve1.")', tun_script)
+
+        portal_script = system_linux.build_portal_auth_script("deck")
+        self.assertIn('TARGET="${1:-}"', portal_script)
+        self.assertIn('TARGET_USER="${2:-}"', portal_script)
+        self.assertIn(system_linux.NM_CONNECTIVITY_CONF_PATH, portal_script)
+        self.assertIn('chown -- "$TARGET_USER" "$TARGET"', portal_script)
+        self.assertIn("chmod 0644 /etc/polkit-1/rules.d/99-dekisugi-nm-reload.rules", portal_script)
+
+        revoke_script = system_linux.build_revoke_permissions_script()
+        self.assertIn('setcap -r "$BIN"', revoke_script)
+        for path in (
+            system_linux.POLKIT_RESOLVED_RULE_PATH,
+            system_linux.POLKIT_NM_RELOAD_RULE_PATH,
+            system_linux.NM_CONNECTIVITY_CONF_PATH,
+        ):
+            self.assertIn(path, revoke_script)
+        self.assertIn("timeout 8 nmcli general reload", revoke_script)
+
+        # START_SH fallback also uses 0700 private dir, id -un, and minimal 5-action rule
+        self.assertNotIn("wheel", constants.START_SH)
+        self.assertNotIn('indexOf("org.freedesktop.resolve1.")', constants.START_SH)
+        self.assertIn("chmod 0700", constants.START_SH)
+        self.assertIn('CUR_USER="$(id -un)"', constants.START_SH)
+        for act in system_linux.RESOLVED_ALLOWED_ACTIONS:
+            self.assertIn(f'"{act}"', constants.START_SH)
+
+        # dashboard_mixin.py must be free of deprecated/unsafe pkexec patterns
+        dash_path = os.path.join(REPO_ROOT, "dekisugi_app", "ui", "dashboard_mixin.py")
+        with open(dash_path, "r", encoding="utf-8") as f:
+            dash_src = f.read()
+        self.assertNotIn("tempfile.mktemp", dash_src)
+        self.assertNotIn("os.environ.get('USER')", dash_src)
+        self.assertNotIn('os.environ.get("USER")', dash_src)
+        self.assertNotIn("shell=True", dash_src)
+
+        # --revoke-permissions wired into both _HEADLESS_CLI_FLAGS sets
+        entry_path = os.path.join(REPO_ROOT, "dekisugi.py")
+        lifecycle_path = os.path.join(REPO_ROOT, "dekisugi_app", "core", "lifecycle.py")
+        with open(entry_path, "r", encoding="utf-8") as f:
+            self.assertIn('"--revoke-permissions"', f.read())
+        with open(lifecycle_path, "r", encoding="utf-8") as f:
+            self.assertIn('"--revoke-permissions"', f.read())
+
+        # Headless import of lifecycle never leaks GTK, Cairo, or dekisugi_app.ui
+        probe = (
+            "import sys; "
+            "import dekisugi_app.core.lifecycle as lc; "
+            "assert '--revoke-permissions' in lc._HEADLESS_CLI_FLAGS; "
+            "bad = [m for m in sys.modules if m == 'gi' or m.startswith('gi.') or m == 'cairo' or m.startswith('cairo.') or m.startswith('dekisugi_app.ui')]; "
+            "assert not bad, f'Unexpected GUI imports: {bad}'"
+        )
+        res = subprocess.run([sys.executable, "-c", probe], cwd=REPO_ROOT, capture_output=True, text=True, timeout=15)
+        self.assertEqual(res.returncode, 0, f"stderr={res.stderr}\nstdout={res.stdout}")
+
+    def test_gamemode_gamescope_gate_and_vdf_remove(self):
+        from dekisugi_app.steam import vdf_shortcuts
+
+        # Empty env/dirs simulate Ubuntu/Debian without gamescope-session -> False
+        empty_sessions = os.path.join(self.tmp, "empty_sessions")
+        empty_bins = os.path.join(self.tmp, "empty_bins")
+        os.makedirs(empty_sessions, exist_ok=True)
+        os.makedirs(empty_bins, exist_ok=True)
+        self.assertFalse(
+            vdf_shortcuts.is_gamescope_session_supported(
+                env={}, wayland_sessions_dir=empty_sessions, bin_dirs=(empty_bins,)
+            )
+        )
+        # XDG_CURRENT_DESKTOP=gamescope -> True
+        self.assertTrue(
+            vdf_shortcuts.is_gamescope_session_supported(
+                env={"XDG_CURRENT_DESKTOP": "gamescope"},
+                wayland_sessions_dir=empty_sessions,
+                bin_dirs=(empty_bins,),
+            )
+        )
+        # gamescope-session*.desktop marker -> True
+        sess_dir = os.path.join(self.tmp, "gs_sessions")
+        os.makedirs(sess_dir, exist_ok=True)
+        with open(os.path.join(sess_dir, "gamescope-session-steam.desktop"), "w", encoding="utf-8") as f:
+            f.write("[Desktop Entry]\nName=GameMode\n")
+        self.assertTrue(
+            vdf_shortcuts.is_gamescope_session_supported(
+                env={}, wayland_sessions_dir=sess_dir, bin_dirs=(empty_bins,)
+            )
+        )
+        # steamos-session-select executable marker -> True
+        bin_dir = os.path.join(self.tmp, "gs_bins")
+        os.makedirs(bin_dir, exist_ok=True)
+        marker_path = os.path.join(bin_dir, "steamos-session-select")
+        with open(marker_path, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\n")
+        os.chmod(marker_path, 0o755)
+        self.assertTrue(
+            vdf_shortcuts.is_gamescope_session_supported(
+                env={}, wayland_sessions_dir=empty_sessions, bin_dirs=(bin_dir,)
+            )
+        )
+
+        # VDF write + remove deletes Dekisugi & its 4 grid PNGs while preserving unrelated shortcuts
+        cfg_dir = os.path.join(self.tmp, "steam_cfg")
+        grid_dir = os.path.join(cfg_dir, "grid")
+        os.makedirs(grid_dir, exist_ok=True)
+        other_entry = {
+            "appid": 1234567890,
+            "AppName": "OtherGame",
+            "Exe": '"/usr/bin/other"',
+            "StartDir": '"/usr/bin"',
+            "LaunchOptions": "",
+        }
+        vdf_path = os.path.join(cfg_dir, "shortcuts.vdf")
+        with open(vdf_path, "wb") as f:
+            f.write(vdf_shortcuts._serialize_shortcuts_vdf([other_entry]))
+
+        dek_appid = vdf_shortcuts._write_shortcut_directly_to_vdf(cfg_dir, "/tmp/dekisugi/dekisugi.py", "/tmp/dek.png")
+        with open(vdf_path, "rb") as f:
+            added_entries = vdf_shortcuts._parse_shortcuts_vdf(f.read())
+        dek_entry = next(e for e in added_entries if vdf_shortcuts._is_dekisugi_shortcut(e))
+        self.assertIn("--gamemode", dek_entry.get("LaunchOptions", ""))
+        for suffix in ("p.png", ".png", "_hero.png", "_logo.png", "_icon.png"):
+            with open(os.path.join(grid_dir, f"{dek_appid}{suffix}"), "wb") as f:
+                f.write(b"PNG")
+        unrelated_art = os.path.join(grid_dir, "1234567890p.png")
+        with open(unrelated_art, "wb") as f:
+            f.write(b"KEEP")
+
+        removed = vdf_shortcuts._remove_shortcut_from_vdf(cfg_dir)
+        self.assertEqual(removed, [dek_appid])
+        with open(vdf_path, "rb") as f:
+            remaining = vdf_shortcuts._parse_shortcuts_vdf(f.read())
+        self.assertEqual(len(remaining), 1)
+        self.assertEqual(remaining[0]["AppName"], "OtherGame")
+        for suffix in ("p.png", ".png", "_hero.png", "_logo.png", "_icon.png"):
+            self.assertFalse(os.path.exists(os.path.join(grid_dir, f"{dek_appid}{suffix}")))
+        self.assertTrue(os.path.exists(unrelated_art))
+
+        # Steam launches always open GameMode; only real Gamescope/Tenfoot triggers fullscreen mode
+        self.assertFalse(constants.is_game_mode_active({"XDG_CURRENT_DESKTOP": "KDE"}))
+        self.assertFalse(constants.is_game_mode_active({"XDG_CURRENT_DESKTOP": "KDE", "SteamAppId": "0"}))
+        self.assertTrue(constants.is_game_mode_active({"XDG_CURRENT_DESKTOP": "KDE", "SteamGameId": "11744658813351886848"}))
+        self.assertTrue(constants.is_game_mode_active({"XDG_CURRENT_DESKTOP": "KDE", "SteamAppId": "2734516471"}))
+        self.assertTrue(constants.is_game_mode_active({"XDG_CURRENT_DESKTOP": "KDE", "DEKISUGI_FORCE_GAMEMODE": "1"}))
+        self.assertTrue(constants.is_game_mode_active({"XDG_CURRENT_DESKTOP": "gamescope"}))
+        self.assertTrue(constants.is_game_mode_active({"SteamTenfoot": "1"}))
+        self.assertTrue(constants.is_real_gamescope_session({"XDG_CURRENT_DESKTOP": "gamescope", "DEKISUGI_FORCE_GAMEMODE": "1"}))
+        self.assertFalse(constants.is_real_gamescope_session({"XDG_CURRENT_DESKTOP": "KDE", "SteamGameId": "2734516471", "DEKISUGI_FORCE_GAMEMODE": "1"}))
+        self.assertFalse(constants.is_real_gamescope_session({"XDG_CURRENT_DESKTOP": "gamescope", "DEKISUGI_TEST_GAMEMODE": "1"}))
+
+        # Left nav rail must no longer contain btn_nav_gamemode
+        window_path = os.path.join(REPO_ROOT, "dekisugi_app", "ui", "window.py")
+        with open(window_path, "r", encoding="utf-8") as f:
+            win_src = f.read()
+        self.assertNotIn("btn_nav_gamemode", win_src)
+        self.assertIn("_init_steam_shortcuts_watcher", win_src)
+        self.assertIn("_steam_shortcut_monitors", win_src)
+
+        # Single dynamic GameMode button & live shortcuts.vdf watcher wiring
+        adv_path = os.path.join(REPO_ROOT, "dekisugi_app", "ui", "advanced_mixin.py")
+        with open(adv_path, "r", encoding="utf-8") as f:
+            adv_src = f.read()
+        self.assertIn("_adv_btn_gm_action", adv_src)
+        self.assertNotIn("_adv_btn_gm_add", adv_src)
+        self.assertNotIn("_adv_btn_gm_remove", adv_src)
+
+        dash_path = os.path.join(REPO_ROOT, "dekisugi_app", "ui", "dashboard_mixin.py")
+        with open(dash_path, "r", encoding="utf-8") as f:
+            self.assertIn("def _init_steam_shortcuts_watcher", f.read())
+
+        # Graceful shutdown must never spawn `steam -shutdown` and must rely on steam.pipe ownership
+        self.assertNotIn("-shutdown", inspect.getsource(vdf_shortcuts._shutdown_steam_client_gracefully))
+        tmp_steam = os.path.join(self.tmp, "dot_steam")
+        os.makedirs(tmp_steam, exist_ok=True)
+        with open(os.path.join(tmp_steam, "steam.pipe"), "wb") as f:
+            f.write(b"")
+        with open(os.path.join(tmp_steam, "steam.pid"), "w", encoding="utf-8") as f:
+            f.write("999999\n")
+        self.assertIsNone(vdf_shortcuts._get_running_steam_master_pid(steam_dir=tmp_steam))
+        with open(os.path.join(tmp_steam, "steam.pid"), "w", encoding="utf-8") as f:
+            f.write(f"{os.getpid()}\n")
+        self.assertIsNone(vdf_shortcuts._get_running_steam_master_pid(steam_dir=tmp_steam))
+
+        import signal as _sig
+        with mock.patch.object(vdf_shortcuts, "_get_running_steam_master_pid", side_effect=[999999, None]), \
+             mock.patch.object(vdf_shortcuts.os, "kill") as mock_kill, \
+             mock.patch.object(vdf_shortcuts.time, "sleep"):
+            self.assertTrue(vdf_shortcuts._shutdown_steam_client_gracefully(timeout_sec=2.0))
+            mock_kill.assert_called_once_with(999999, _sig.SIGTERM)
+
+    def test_arm64_asset_selection_and_elf_compat(self):
+        import struct
+
+        triple_assets = [
+            {"name": "dekisugi-linux-amd64-v1.0.1.tar.gz", "browser_download_url": "https://example.invalid/amd64.tar.gz"},
+            {"name": "dekisugi-linux-amd64-v1.0.1-compatible.tar.gz", "browser_download_url": "https://example.invalid/compat.tar.gz"},
+            {"name": "dekisugi-linux-arm64-v1.0.1.tar.gz", "browser_download_url": "https://example.invalid/arm64.tar.gz"},
+            {"name": "dekisugi-linux-arm64-v1.0.1.tar.gz.sha256", "browser_download_url": "https://example.invalid/arm64.sha256"},
+        ]
+        f_std, p_std = UpdateService.select_release_assets(triple_assets, prefer_compatible=False, target_arch="amd64")
+        f_cmp, p_cmp = UpdateService.select_release_assets(triple_assets, prefer_compatible=True, target_arch="amd64")
+        f_arm, p_arm = UpdateService.select_release_assets(triple_assets, prefer_compatible=False, target_arch="arm64")
+        f_arm_c, p_arm_c = UpdateService.select_release_assets(triple_assets, prefer_compatible=True, target_arch="arm64")
+        self.assertEqual(f_std["name"], "dekisugi-linux-amd64-v1.0.1.tar.gz")
+        self.assertEqual(f_cmp["name"], "dekisugi-linux-amd64-v1.0.1-compatible.tar.gz")
+        self.assertEqual(f_arm["name"], "dekisugi-linux-arm64-v1.0.1.tar.gz")
+        self.assertEqual(f_arm_c["name"], "dekisugi-linux-arm64-v1.0.1.tar.gz")
+        self.assertIsNone(p_std)
+        self.assertIsNone(p_cmp)
+        self.assertIsNone(p_arm)
+        self.assertIsNone(p_arm_c)
+
+        # amd64 must never fall back to an arm64-only asset list
+        arm_only = [
+            {"name": "dekisugi-linux-arm64-v1.0.1.tar.gz", "browser_download_url": "https://example.invalid/arm64.tar.gz"},
+        ]
+        self.assertEqual(UpdateService.select_release_assets(arm_only, prefer_compatible=False, target_arch="amd64"), (None, None))
+        self.assertEqual(UpdateService.select_release_assets(arm_only, prefer_compatible=True, target_arch="amd64"), (None, None))
+
+        # ARM64 hosts lack AVX2 in /proc/cpuinfo and must not ask for -compatible
+        with mock.patch.object(update_service, "get_host_arch_tag", return_value="arm64"), \
+             mock.patch.object(update_service, "is_cpu_avx2_supported", return_value=False):
+            self.assertFalse(UpdateService.should_prefer_compatible_package(self.tmp))
+
+        # ELF e_machine detection & cross-arch mismatch reporting
+        def _fake_elf(path, e_machine):
+            hdr = bytearray(20)
+            hdr[0:4] = b"\x7fELF"
+            hdr[4] = 2  # ELFCLASS64
+            hdr[5] = 1  # ELFDATA2LSB
+            hdr[18:20] = struct.pack("<H", e_machine)
+            with open(path, "wb") as f:
+                f.write(bytes(hdr) + b"\x00" * 1024)
+
+        amd64_bin = os.path.join(self.tmp, "mihomo_amd64")
+        arm64_bin = os.path.join(self.tmp, "mihomo_arm64")
+        _fake_elf(amd64_bin, 62)
+        _fake_elf(arm64_bin, 183)
+        self.assertEqual(compat.detect_elf_machine(amd64_bin), "amd64")
+        self.assertEqual(compat.detect_elf_machine(arm64_bin), "arm64")
+
+        with mock.patch.object(compat, "get_host_arch_tag", return_value="arm64"):
+            ok_arm = compat.check_core_cpu_compatibility_for_path(arm64_bin)
+            bad_x86 = compat.check_core_cpu_compatibility_for_path(amd64_bin)
+            self.assertTrue(ok_arm["is_compatible"])
+            self.assertFalse(bad_x86["is_compatible"])
+            self.assertEqual(bad_x86["reason_code"], "arch_mismatch")
+            self.assertIn("arm64", compat.build_core_incompatible_error_message(bad_x86))
+            self.assertIn("amd64", compat.build_core_incompatible_dialog_message(bad_x86))
 
 
 if __name__ == "__main__":

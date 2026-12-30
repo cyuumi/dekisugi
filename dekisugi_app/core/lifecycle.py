@@ -28,8 +28,11 @@ from dekisugi_app.common.system_linux import (
     _flush_linux_dns_caches,
     _is_core_process_alive,
     _list_mihomo_pids,
+    apply_system_proxy_port,
     clear_system_proxy_completely,
     ensure_mihomo_executable,
+    inspect_elevated_permissions,
+    revoke_system_permissions,
     run_user_systemctl,
     start_process_with_log_fd,
     terminate_process_with_confirm,
@@ -43,8 +46,10 @@ from dekisugi_app.core.yaml_config import (
     get_configured_controller_port,
     get_configured_proxy_port,
     is_valid_http_url,
+    load_settings_for_base,
     load_settings_global,
     sanitize_native_clash_yaml,
+    save_settings_for_base,
     update_yaml_tun_enable,
     validate_native_clash_yaml,
 )
@@ -186,8 +191,8 @@ def _mark_intentional_stop():
         with open(tmp, "w", encoding="utf-8") as f:
             f.write(f"{time.time():.6f}\n")
         os.replace(tmp, INTENTIONAL_STOP_STAMP)
-    except Exception:
-        pass
+    except Exception as ex:
+        log_app_error("_mark_intentional_stop", ex)
 
 
 def _clear_intentional_stop():
@@ -418,14 +423,73 @@ def start_daemon_global(foreground=False):
     return rc
 
 
+def _disable_tun_and_switch_to_system_proxy(base_dir=BASE_DIR):
+    """Persist TunMode=false, rewrite active YAMLs, and switch a live core back to system proxy."""
+    cfg_dir = os.path.join(base_dir, "config")
+    settings = load_settings_for_base(base_dir)
+    settings["TunMode"] = False
+    save_settings_for_base(settings, base_dir)
+    for yaml_name in ("original.yaml", "config.yaml"):
+        yaml_file = os.path.join(cfg_dir, yaml_name)
+        if not os.path.exists(yaml_file):
+            continue
+        try:
+            with open(yaml_file, "r", encoding="utf-8") as f:
+                content = f.read()
+            updated = update_yaml_tun_enable(content, False, settings)
+            with open(yaml_file, "w", encoding="utf-8", newline="\n") as f:
+                f.write(updated)
+        except Exception as ex:
+            log_app_error("revoke_permissions.update_yaml", ex)
+
+    mode = settings.get("RunMode", "enhanced")
+    active_yaml = os.path.join(cfg_dir, "original.yaml" if mode == "native" else "config.yaml")
+    if os.path.exists(active_yaml):
+        ensure_runtime_config_for_base(active_yaml, base_dir)
+
+    if _is_core_process_alive(base_dir):
+        with CORE_LIFECYCLE_LOCK:
+            cport = get_configured_controller_port(base_dir)
+            _ctrl_api_simple("PATCH", "/configs", cport, {"tun": {"enable": False}}, timeout=2.0)
+            tun_off, _ = verify_live_tun_state(False, base_dir=base_dir, attempts=4, interval_sec=0.25)
+            if not tun_off and os.path.normpath(os.path.abspath(base_dir)) == os.path.normpath(os.path.abspath(BASE_DIR)):
+                _mark_intentional_stop()
+                run_user_systemctl(["restart", "dekisugi-core"], check=False, timeout=12)
+                verify_live_tun_state(False, base_dir=base_dir, attempts=6, interval_sec=0.25)
+            apply_system_proxy_port(get_configured_proxy_port(base_dir), base_dir=base_dir)
+            _flush_linux_dns_caches()
+
+
+def revoke_permissions_global(base_dir=BASE_DIR) -> bool:
+    """Headless helper: disable TUN if active, then revoke setcap and polkit/NM system files."""
+    info = inspect_elevated_permissions(base_dir)
+    if not info.get("has_any"):
+        print("[dekisugi] 未检测到已授予的系统权限或规则文件 / No elevated permissions found.")
+        return True
+    print("[dekisugi] 即将撤销以下系统授权 / Revoking elevated permissions:")
+    for item in info.get("present_paths", []):
+        print(f"  - {item}")
+    settings = load_settings_for_base(base_dir)
+    if settings.get("TunMode", False) or _is_tun_enabled_in_active_yaml(base_dir):
+        print("[dekisugi] 正在关闭 TUN 模式并切回系统代理...")
+        _disable_tun_and_switch_to_system_proxy(base_dir)
+    ok = revoke_system_permissions(base_dir=base_dir)
+    if ok:
+        print("[dekisugi] 系统授权已撤销 / Elevated permissions revoked.")
+    else:
+        print("[dekisugi] 撤销授权失败或已取消 / Revocation failed or cancelled.", file=sys.stderr)
+    return ok
+
+
 def _run_headless_cli(argv):
-    """Execute non-GUI subcommands (--start-foreground, --start, --stop, --update, --pull-native) without importing GTK3/Cairo."""
+    """Execute non-GUI subcommands (--start-foreground, --start, --stop, --cleanup-proxy, --revoke-permissions, --update, --pull-native) without importing GTK3/Cairo."""
     cleanup_leftover_update_artifacts()
     parser = argparse.ArgumentParser(description="dekisugi")
     parser.add_argument("--start", action="store_true")
     parser.add_argument("--start-foreground", action="store_true")
     parser.add_argument("--stop", action="store_true")
     parser.add_argument("--cleanup-proxy", action="store_true")
+    parser.add_argument("--revoke-permissions", action="store_true")
     parser.add_argument("--update", action="store_true")
     parser.add_argument("--pull-native", action="store_true")
     args, _ = parser.parse_known_args(argv)
@@ -441,6 +505,8 @@ def _run_headless_cli(argv):
     elif args.cleanup_proxy:
         cleanup_proxy_if_core_stopped()
         sys.exit(0)
+    elif args.revoke_permissions:
+        sys.exit(0 if revoke_permissions_global() else 1)
     elif args.stop:
         sys.exit(0 if stop_daemon_global() else 1)
     elif args.start:
@@ -461,4 +527,12 @@ def _run_headless_cli(argv):
         sys.exit(rc if isinstance(rc, int) else 0)
 
 
-_HEADLESS_CLI_FLAGS = {"--start", "--start-foreground", "--stop", "--cleanup-proxy", "--update", "--pull-native"}
+_HEADLESS_CLI_FLAGS = {
+    "--start",
+    "--start-foreground",
+    "--stop",
+    "--cleanup-proxy",
+    "--revoke-permissions",
+    "--update",
+    "--pull-native",
+}

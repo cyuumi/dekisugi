@@ -12,6 +12,7 @@ import urllib.parse
 from unittest import mock
 
 from dekisugi_app.common import constants
+from dekisugi_app.common.theme import BOXED_BTN_ICON_SVGS
 from dekisugi_app.core import web_server
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -115,6 +116,12 @@ class TestLanConfigWebServer(unittest.TestCase):
         self.assertIn("https://example.net/native", body)
         self.assertNotIn('class="notice"', body)
         self.assertNotIn("重启核心生效", body)
+        for token in ("#ECEAE4", "#FAF8F5", "#465463", "#923D4D"):
+            self.assertIn(token, body)
+        self.assertNotIn("#4f46e5", body)
+        self.assertNotIn("#f3f4f6", body)
+        self.assertIn(BOXED_BTN_ICON_SVGS["document-save-symbolic"].replace("{COLOR}", "#FFFFFF"), body)
+        self.assertIn(BOXED_BTN_ICON_SVGS["folder-download-symbolic"].replace("{COLOR}", "#FFFFFF"), body)
 
     def test_get_with_valid_cookie_without_query(self):
         status, _, body = self._request(
@@ -133,6 +140,8 @@ class TestLanConfigWebServer(unittest.TestCase):
             self.assertNotIn("example.org", body)
             self.assertNotIn("example.net", body)
             self.assertNotIn(self.token, body)
+            self.assertIn("#ECEAE4", body)
+            self.assertNotIn("#4f46e5", body)
 
     def test_get_favicon_and_not_found(self):
         status, _, _ = self._request("GET", "/favicon.ico")
@@ -158,6 +167,10 @@ class TestLanConfigWebServer(unittest.TestCase):
         )
         self.assertEqual(status, 200)
         self.assertIn(f'href="/?t={urllib.parse.quote(self.token, safe="")}"', body)
+        self.assertIn("#465463", body)
+        self.assertNotIn("#4f46e5", body)
+        self.assertIn('data-status="success"', body)
+        self.assertIn(BOXED_BTN_ICON_SVGS["edit-undo-symbolic"].replace("{COLOR}", "#FFFFFF"), body)
         with open(self.yaml_path, "r", encoding="utf-8") as f:
             yaml_text = f.read()
         self.assertIn("https://example.com/new-main", yaml_text)
@@ -495,10 +508,23 @@ class TestLanConfigWebServer(unittest.TestCase):
                 headers={"Content-Type": "application/x-www-form-urlencoded"},
             )
         self.assertEqual(status, 200)
-        self.assertIn("⚠️", body)
+        self.assertIn('data-status="warning"', body)
+        self.assertIn("#B87B3B", body)
         self.assertNotIn("<bad>&err", body)
         self.assertIn("&lt;bad&gt;&amp;err", body)
         self.assertEqual(self.callbacks, [("enhanced", "failed")])
+
+        with mock.patch.object(web_server.SubscriptionConfigHandler, "write_urls", return_value=False):
+            status_err, _, body_err = self._request(
+                "POST",
+                "/",
+                body=form,
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+            )
+        self.assertEqual(status_err, 200)
+        self.assertIn('data-status="error"', body_err)
+        self.assertIn("#A33D4F", body_err)
+        self.assertIn(BOXED_BTN_ICON_SVGS["edit-undo-symbolic"].replace("{COLOR}", "#FFFFFF"), body_err)
 
     def test_post_pull_native_hot_reloads_when_running_native(self):
         with open(self.settings_path, "r", encoding="utf-8") as f:

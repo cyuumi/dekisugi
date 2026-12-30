@@ -27,7 +27,7 @@ def _configure_glibc_allocator():
         pass
 
 
-APP_VERSION = "v1.0.0"
+APP_VERSION = "v1.0.1"
 
 
 CAPTIVE_PORTAL_IGNORE_HOSTS = [
@@ -199,13 +199,38 @@ INTENTIONAL_STOP_STAMP = os.path.join(CONFIG_DIR, ".last_intentional_stop")
 WEB_PORT = 18080
 
 
-def is_game_mode_active():
-    """检测当前是否处于 SteamOS/Bazzite 掌机游戏模式或仿真游戏模式环境"""
+_STEAM_LAUNCH_ENV_KEYS = ("SteamGameId", "SteamOverlayGameId", "STEAM_COMPAT_APP_ID", "SteamAppId")
+
+
+def _is_steam_launched_env(env_dict=None) -> bool:
+    """Return True when launched from Desktop Steam, Big Picture, or Steam overlay."""
+    eff_env = os.environ if env_dict is None else env_dict
+    for key in _STEAM_LAUNCH_ENV_KEYS:
+        val = str(eff_env.get(key) or "").strip()
+        if val and val != "0":
+            return True
+    return False
+
+
+def is_game_mode_active(env_dict=None):
+    """Return True for Gamescope, Steam Big Picture, Desktop Steam launches, or --gamemode."""
+    eff_env = os.environ if env_dict is None else env_dict
     return (
-        os.environ.get("XDG_CURRENT_DESKTOP") == "gamescope" or 
-        os.environ.get("SteamTenfoot") == "1" or 
-        os.environ.get("DEKISUGI_TEST_GAMEMODE") == "1"
+        eff_env.get("XDG_CURRENT_DESKTOP") == "gamescope"
+        or eff_env.get("SteamTenfoot") == "1"
+        or eff_env.get("DEKISUGI_FORCE_GAMEMODE") == "1"
+        or eff_env.get("DEKISUGI_TEST_GAMEMODE") == "1"
+        or _is_steam_launched_env(eff_env)
     )
+
+
+def is_real_gamescope_session(env_dict=None) -> bool:
+    """Return True only in real fullscreen Gamescope / Steam Big Picture (not desktop preview)."""
+    eff_env = os.environ if env_dict is None else env_dict
+    return (
+        eff_env.get("XDG_CURRENT_DESKTOP") == "gamescope"
+        or eff_env.get("SteamTenfoot") == "1"
+    ) and eff_env.get("DEKISUGI_TEST_GAMEMODE") != "1"
 
 
 START_SH = r'''#!/bin/bash
@@ -295,23 +320,57 @@ if [ "$TUN_STATUS" = "true" ]; then
             exit 1
         fi
         
-        HELPER=$(mktemp /tmp/dekisugi_tun_XXXXXX.sh)
+        CUR_USER="$(id -un)"
+        if [[ ! "$CUR_USER" =~ ^[a-z_][a-z0-9_.-]{0,31}$ ]]; then
+            echo "❌ TUN 授权失败：当前用户名不合法"
+            exit 1
+        fi
+        HELPER_PARENT=""
+        if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR" ] && [ -O "$XDG_RUNTIME_DIR" ]; then
+            HELPER_PARENT="$XDG_RUNTIME_DIR"
+        fi
+        if [ -n "$HELPER_PARENT" ]; then
+            HELPER_DIR=$(mktemp -d "$HELPER_PARENT/dekisugi_tun_XXXXXX")
+        else
+            HELPER_DIR=$(mktemp -d /tmp/dekisugi_tun_XXXXXX)
+        fi
+        chmod 0700 "$HELPER_DIR"
+        HELPER="$HELPER_DIR/helper.sh"
         cat > "$HELPER" << 'EOFHELPER'
 #!/bin/bash
-BIN="$1"
+set -euo pipefail
+export PATH="/usr/sbin:/sbin:/usr/bin:/bin:${PATH:-}"
+BIN="${1:-}"
+TARGET_USER="${2:-}"
+if [ -z "$BIN" ] || [ ! -f "$BIN" ]; then
+    echo "Invalid mihomo binary path" >&2
+    exit 2
+fi
+if [[ ! "$TARGET_USER" =~ ^[a-z_][a-z0-9_.-]{0,31}$ ]]; then
+    echo "Invalid target user" >&2
+    exit 2
+fi
 setcap cap_net_admin,cap_net_bind_service=+ep "$BIN"
-mkdir -p /etc/polkit-1/rules.d/ 2>/dev/null || true
-cat > /etc/polkit-1/rules.d/99-dekisugi-resolved.rules << 'EOFRULE'
+mkdir -p /etc/polkit-1/rules.d
+cat > /etc/polkit-1/rules.d/99-dekisugi-resolved.rules << EOFRULE
 polkit.addRule(function(action, subject) {
-    if (action.id.indexOf("org.freedesktop.resolve1.") == 0 && subject.isInGroup("wheel")) {
+    var allowed = [
+        "org.freedesktop.resolve1.flush-caches",
+        "org.freedesktop.resolve1.set-dns-servers",
+        "org.freedesktop.resolve1.set-domains",
+        "org.freedesktop.resolve1.set-default-route",
+        "org.freedesktop.resolve1.revert"
+    ];
+    if (subject.user == "${TARGET_USER}" && allowed.indexOf(action.id) >= 0) {
         return polkit.Result.YES;
     }
 });
 EOFRULE
+chmod 0644 /etc/polkit-1/rules.d/99-dekisugi-resolved.rules
 EOFHELPER
-        chmod +x "$HELPER"
-        pkexec bash "$HELPER" "$BIN_PATH"
-        rm -f "$HELPER"
+        chmod 0700 "$HELPER"
+        pkexec bash "$HELPER" "$BIN_PATH" "$CUR_USER" || true
+        rm -rf "$HELPER_DIR"
         # 验证授权是否成功
         if ! getcap "$BIN_PATH" | grep -q 'cap_net_admin'; then
             echo "❌ TUN 授权失败或被取消，无法启动 TUN 模式"

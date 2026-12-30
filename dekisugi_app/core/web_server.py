@@ -13,6 +13,7 @@ import urllib.parse
 
 from dekisugi_app.common.constants import BASE_DIR, WEB_PORT, log_app_error
 from dekisugi_app.common.system_linux import CORE_LIFECYCLE_LOCK
+from dekisugi_app.common.theme import BOXED_BTN_ICON_SVGS
 from dekisugi_app.core.clash_api import _controller_urlopen
 from dekisugi_app.core.lifecycle import _is_core_process_alive, download_and_wash_native_config
 from dekisugi_app.core.overrides import (
@@ -31,6 +32,259 @@ from dekisugi_app.core.yaml_config import (
 
 WEB_TOKEN_COOKIE = "dekisugi_lan_token"
 MAX_POST_BODY_BYTES = 65536
+
+_MORANDI_WEB_BASE_CSS = """
+* { box-sizing: border-box; }
+body {
+    font-family: "Noto Sans", "Noto Sans CJK SC", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: #ECEAE4;
+    margin: 0;
+    padding: 24px 16px 40px 16px;
+    color: #22272D;
+    -webkit-tap-highlight-color: transparent;
+}
+.card {
+    background: #FAF8F5;
+    border-radius: 12px;
+    box-shadow: 0 2px 8px rgba(32, 28, 48, 0.05);
+    border: 1px solid #D8D4C8;
+    margin: 0 auto 18px auto;
+}
+.header {
+    max-width: 500px;
+    margin: 0 auto 18px auto;
+    text-align: center;
+}
+.brand-lockup {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+}
+.brand-title {
+    font-size: 23px;
+    font-weight: 800;
+    color: #22272D;
+    letter-spacing: -0.3px;
+    margin: 0;
+}
+.brand-pill {
+    width: 44px;
+    height: 4px;
+    border-radius: 999px;
+    background: #923D4D;
+    margin: 8px auto 7px auto;
+}
+.brand-sub {
+    font-size: 12.5px;
+    color: #636A72;
+}
+.card-form {
+    padding: 20px;
+    max-width: 500px;
+}
+.card-center {
+    padding: 32px 24px;
+    max-width: 460px;
+    margin-top: 16px;
+    text-align: center;
+}
+.card-header {
+    margin: 0 0 14px 0;
+    padding-bottom: 10px;
+    border-bottom: 1px solid #E2DFD8;
+}
+.header-zh {
+    font-size: 16px;
+    font-weight: 700;
+    color: #22272D;
+    display: block;
+}
+.header-en {
+    font-size: 11px;
+    font-weight: 500;
+    color: #636A72;
+    text-transform: uppercase;
+    letter-spacing: 0.45px;
+    display: block;
+    margin-top: 2px;
+}
+label {
+    display: block;
+    margin-top: 13px;
+}
+.lbl-zh {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #22272D;
+    display: block;
+}
+.lbl-en {
+    font-size: 11px;
+    font-weight: 400;
+    color: #636A72;
+    display: block;
+    margin-top: 1px;
+}
+input[type="text"] {
+    width: 100%;
+    padding: 11px 12px;
+    margin-top: 6px;
+    border: 1px solid #D4CFBF;
+    border-radius: 6px;
+    font-size: 14px;
+    background-color: #FFFFFF;
+    color: #22272D;
+    outline: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+input[type="text"]::placeholder {
+    color: #8C9198;
+}
+input[type="text"]:focus {
+    border-color: #923D4D;
+    box-shadow: 0 0 0 3px rgba(146, 61, 77, 0.14);
+}
+button[type="submit"],
+.back-btn {
+    width: 100%;
+    padding: 10px 16px;
+    background: #465463;
+    color: #FFFFFF;
+    border: 1px solid #201C30;
+    border-radius: 8px;
+    box-shadow: 2px 2px 0px #201C30;
+    cursor: pointer;
+    text-decoration: none;
+    transition: background-color 80ms ease, transform 80ms ease, box-shadow 80ms ease;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 9px;
+}
+button[type="submit"] {
+    margin-top: 20px;
+}
+.back-btn {
+    display: inline-flex;
+    width: auto;
+    padding: 10px 34px;
+}
+button[type="submit"]:hover,
+.back-btn:hover {
+    background: #3A4755;
+}
+button[type="submit"]:active,
+.back-btn:active {
+    background: #3A4755;
+    transform: translate(2px, 2px);
+    box-shadow: none;
+}
+.btn-txt {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    text-align: left;
+}
+.btn-zh,
+.back-zh {
+    font-size: 14.5px;
+    font-weight: 700;
+    line-height: 1.2;
+}
+.btn-en,
+.back-en {
+    font-size: 11px;
+    font-weight: 400;
+    opacity: 0.88;
+    margin-top: 1px;
+    line-height: 1.2;
+}
+.status-icon {
+    display: flex;
+    justify-content: center;
+    margin-bottom: 14px;
+    line-height: 1;
+}
+.title-zh {
+    font-size: 19px;
+    font-weight: 700;
+    color: #923D4D;
+    margin-bottom: 4px;
+}
+.title-en {
+    font-size: 13px;
+    font-weight: 600;
+    color: #636A72;
+    margin-bottom: 14px;
+}
+.msg-zh {
+    font-size: 16px;
+    font-weight: 700;
+    color: #22272D;
+    margin-bottom: 6px;
+    line-height: 1.45;
+}
+.msg-zh.status-error {
+    color: #923D4D;
+}
+.msg-zh.desc {
+    font-size: 14px;
+    font-weight: 500;
+}
+.msg-en {
+    font-size: 12.5px;
+    color: #636A72;
+    line-height: 1.45;
+}
+.msg-en.with-btn {
+    margin-bottom: 22px;
+}
+"""
+
+_SVG_BRAND_EMBLEM = (
+    '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 64 64" aria-hidden="true">'
+    '<defs><linearGradient id="dkg_bg" x1="0%" y1="0%" x2="100%" y2="100%">'
+    '<stop offset="0%" stop-color="#8EF5E8"/><stop offset="55%" stop-color="#1FE0D6"/><stop offset="100%" stop-color="#00B7C7"/>'
+    '</linearGradient></defs>'
+    '<circle cx="32" cy="32" r="30" fill="url(#dkg_bg)"/>'
+    '<path fill="none" stroke="#FFFFFF" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" '
+    'd="M20 26l12-11 12 11M18 36l14-12 14 12M15 47l17-14 17 14M32 45v7"/>'
+    '</svg>'
+)
+
+_SVG_BTN_SAVE = BOXED_BTN_ICON_SVGS["document-save-symbolic"].replace("{COLOR}", "#FFFFFF")
+_SVG_BTN_DOWNLOAD = BOXED_BTN_ICON_SVGS["folder-download-symbolic"].replace("{COLOR}", "#FFFFFF")
+_SVG_BTN_BACK = BOXED_BTN_ICON_SVGS["edit-undo-symbolic"].replace("{COLOR}", "#FFFFFF")
+
+
+def _build_status_badge_svg(kind: str) -> str:
+    """Render a 48x48 circular Morandi status badge matching dialogs.py draw_vector_badge."""
+    if kind == "warning":
+        bg, border, fg = "#FBF2E9", "#ECD8C5", "#B87B3B"
+        inner = (
+            f'<path fill="none" stroke="{fg}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" '
+            'd="M22 11.5L11.5 30h21z"/>'
+            f'<path fill="none" stroke="{fg}" stroke-width="2" stroke-linecap="round" d="M22 17.5V23"/>'
+            f'<circle cx="22" cy="27.15" r="1.15" fill="{fg}"/>'
+        )
+    elif kind == "error":
+        bg, border, fg = "#F8EBEB", "#E5D0D0", "#A33D4F"
+        inner = (
+            f'<path fill="none" stroke="{fg}" stroke-width="2.2" stroke-linecap="round" '
+            'd="M16 16l12 12M28 16L16 28"/>'
+        )
+    else:
+        bg, border, fg = "#EBF3EE", "#D2E4D8", "#348A5D"
+        inner = (
+            f'<path fill="none" stroke="{fg}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" '
+            'd="M15 22.5l4.5 4.5L29 16.5"/>'
+        )
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 44 44" aria-hidden="true">'
+        f'<circle cx="22" cy="22" r="20" fill="{bg}" stroke="{border}" stroke-width="1.2"/>'
+        f"{inner}</svg>"
+    )
 
 
 def generate_session_token(nbytes=12):
@@ -185,55 +439,14 @@ class SubscriptionConfigHandler(http.server.BaseHTTPRequestHandler):
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
     <title>Dekisugi - {html_lib.escape(title_en)}</title>
-    <style>
-        * {{ box-sizing: border-box; }}
-        body {{
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-            background: #f3f4f6;
-            margin: 0;
-            padding: 40px 16px;
-            color: #111827;
-            text-align: center;
-        }}
-        .card {{
-            background: #ffffff;
-            padding: 32px 24px;
-            border-radius: 14px;
-            box-shadow: 0 1px 4px rgba(0,0,0,0.06), 0 4px 12px rgba(0,0,0,0.03);
-            max-width: 460px;
-            margin: 0 auto;
-            border: 1px solid #e5e7eb;
-        }}
-        .title-zh {{
-            font-size: 19px;
-            font-weight: 700;
-            color: #991b1b;
-            margin-bottom: 4px;
-        }}
-        .title-en {{
-            font-size: 13px;
-            font-weight: 600;
-            color: #6b7280;
-            margin-bottom: 14px;
-        }}
-        .msg-zh {{
-            font-size: 14px;
-            color: #374151;
-            margin-bottom: 6px;
-            line-height: 1.5;
-        }}
-        .msg-en {{
-            font-size: 12px;
-            color: #6b7280;
-            line-height: 1.4;
-        }}
-    </style>
+    <style>{_MORANDI_WEB_BASE_CSS}</style>
 </head>
 <body>
-    <div class="card">
+    <div class="card card-center">
+        <div class="status-icon" data-status="error">{_build_status_badge_svg("error")}</div>
         <div class="title-zh">{html_lib.escape(title_zh)}</div>
         <div class="title-en">{html_lib.escape(title_en)}</div>
-        <div class="msg-zh">{html_lib.escape(desc_zh)}</div>
+        <div class="msg-zh desc">{html_lib.escape(desc_zh)}</div>
         <div class="msg-en">{html_lib.escape(desc_en)}</div>
     </div>
 </body>
@@ -297,8 +510,8 @@ class SubscriptionConfigHandler(http.server.BaseHTTPRequestHandler):
                         data["NativeUrl"] = urls[3].strip()
                     with open(sp, "w", encoding="utf-8") as f:
                         json.dump(data, f, indent=4, ensure_ascii=False)
-                except Exception:
-                    pass
+                except Exception as ex:
+                    log_app_error("SubscriptionConfigHandler.write_urls.settings", ex)
             return True
         except Exception as e:
             log_app_error("SubscriptionConfigHandler.write_urls", e)
@@ -337,138 +550,19 @@ class SubscriptionConfigHandler(http.server.BaseHTTPRequestHandler):
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
     <title>Dekisugi 订阅配置 / Subscription Settings</title>
-    <style>
-        * {{ box-sizing: border-box; }}
-        body {{
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-            background: #f3f4f6;
-            margin: 0;
-            padding: 24px 16px 40px 16px;
-            color: #111827;
-            -webkit-tap-highlight-color: transparent;
-        }}
-        .header {{
-            max-width: 500px;
-            margin: 0 auto 20px auto;
-            text-align: center;
-        }}
-        .brand-title {{
-            font-size: 24px;
-            font-weight: 800;
-            color: #4f46e5;
-            letter-spacing: -0.5px;
-            margin: 0;
-        }}
-        .brand-sub {{
-            font-size: 13px;
-            color: #6b7280;
-            margin-top: 4px;
-        }}
-        .card {{
-            background: #ffffff;
-            padding: 22px 20px;
-            border-radius: 14px;
-            box-shadow: 0 1px 4px rgba(0,0,0,0.06), 0 4px 12px rgba(0,0,0,0.03);
-            max-width: 500px;
-            margin: 0 auto 20px auto;
-            border: 1px solid #e5e7eb;
-        }}
-        .card-header {{
-            margin-top: 0;
-            margin-bottom: 16px;
-            padding-bottom: 10px;
-            border-bottom: 1px solid #f3f4f6;
-        }}
-        .header-zh {{
-            font-size: 17px;
-            font-weight: 700;
-            color: #1f2937;
-            display: block;
-        }}
-        .header-en {{
-            font-size: 11px;
-            font-weight: 500;
-            color: #9ca3af;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-            display: block;
-            margin-top: 2px;
-        }}
-        label {{
-            display: block;
-            margin-top: 14px;
-        }}
-        .lbl-zh {{
-            font-size: 14px;
-            font-weight: 600;
-            color: #374151;
-            display: block;
-        }}
-        .lbl-en {{
-            font-size: 11px;
-            font-weight: 400;
-            color: #9ca3af;
-            display: block;
-            margin-top: 1px;
-        }}
-        input[type="text"] {{
-            width: 100%;
-            padding: 12px 14px;
-            margin-top: 6px;
-            border: 1px solid #d1d5db;
-            border-radius: 8px;
-            font-size: 14px;
-            background-color: #f9fafb;
-            color: #111827;
-            outline: none;
-            transition: all 0.2s ease;
-        }}
-        input[type="text"]:focus {{
-            background-color: #ffffff;
-            border-color: #4f46e5;
-            box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.15);
-        }}
-        button {{
-            margin-top: 22px;
-            width: 100%;
-            padding: 12px 16px;
-            background: linear-gradient(135deg, #4f46e5 0%, #4338ca 100%);
-            color: #ffffff;
-            border: none;
-            border-radius: 8px;
-            cursor: pointer;
-            box-shadow: 0 2px 6px rgba(79, 70, 229, 0.28);
-            transition: all 0.15s ease;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-        }}
-        button:active {{
-            transform: scale(0.99);
-            background: #3730a3;
-        }}
-        .btn-zh {{
-            font-size: 15px;
-            font-weight: 600;
-            line-height: 1.2;
-        }}
-        .btn-en {{
-            font-size: 11px;
-            font-weight: 400;
-            opacity: 0.85;
-            margin-top: 2px;
-            line-height: 1.2;
-        }}
-    </style>
+    <style>{_MORANDI_WEB_BASE_CSS}</style>
 </head>
 <body>
     <div class="header">
-        <h1 class="brand-title">Dekisugi</h1>
+        <div class="brand-lockup">
+            {_SVG_BRAND_EMBLEM}
+            <h1 class="brand-title">Dekisugi</h1>
+        </div>
+        <div class="brand-pill"></div>
         <div class="brand-sub">节点订阅配置 / Subscription Settings</div>
     </div>
 
-    <div class="card">
+    <div class="card card-form">
         <div class="card-header">
             <span class="header-zh">增强模式订阅地址修改</span>
             <span class="header-en">Enhanced Mode Subscription URLs</span>
@@ -496,13 +590,16 @@ class SubscriptionConfigHandler(http.server.BaseHTTPRequestHandler):
             <input type="text" name="u3" value="{html_lib.escape(urls[2], quote=True)}" placeholder="请输入订阅链接 / Enter subscription URL">
 
             <button type="submit">
-                <span class="btn-zh">保存地址修改</span>
-                <span class="btn-en">Save URLs</span>
+                {_SVG_BTN_SAVE}
+                <span class="btn-txt">
+                    <span class="btn-zh">保存地址修改</span>
+                    <span class="btn-en">Save URLs</span>
+                </span>
             </button>
         </form>
     </div>
 
-    <div class="card">
+    <div class="card card-form">
         <div class="card-header">
             <span class="header-zh">原生模式地址拉取</span>
             <span class="header-en">Original Mode Subscription</span>
@@ -518,8 +615,11 @@ class SubscriptionConfigHandler(http.server.BaseHTTPRequestHandler):
             <input type="text" name="native" value="{html_lib.escape(urls[3], quote=True)}" placeholder="请输入订阅链接 / Enter subscription URL">
 
             <button type="submit">
-                <span class="btn-zh">拉取原生配置</span>
-                <span class="btn-en">Pull Original Config</span>
+                {_SVG_BTN_DOWNLOAD}
+                <span class="btn-txt">
+                    <span class="btn-zh">拉取原生配置</span>
+                    <span class="btn-en">Pull Original Config</span>
+                </span>
             </button>
         </form>
     </div>
@@ -566,10 +666,10 @@ class SubscriptionConfigHandler(http.server.BaseHTTPRequestHandler):
             if callable(cb):
                 try:
                     cb(mode, st)
-                except Exception:
-                    pass
+                except Exception as ex:
+                    log_app_error("SubscriptionConfigHandler.on_config_applied", ex)
 
-        status_icon = "✅"
+        status_kind = "success"
         if action == "save_enhanced":
             # Preserve the existing native URL when saving enhanced slots.
             old_urls = self.read_urls()
@@ -590,23 +690,23 @@ class SubscriptionConfigHandler(http.server.BaseHTTPRequestHandler):
                     else:
                         msg_zh = "保存成功并已热重载生效！"
                         msg_en = "Saved and hot-reloaded successfully!"
-                    status_icon = "✅"
+                    status_kind = "success"
                 elif st == "stopped":
                     msg_zh = "保存成功！核心当前未运行，启动后自动生效"
                     msg_en = "Saved successfully! Changes apply when the core starts."
-                    status_icon = "✅"
+                    status_kind = "success"
                 elif st == "other_mode":
                     msg_zh = "保存成功！当前处于原生模式，切回增强模式后生效"
                     msg_en = "Saved! Currently in Original mode; applies after switching to Enhanced."
-                    status_icon = "✅"
+                    status_kind = "success"
                 else:
                     msg_zh = f"已保存，但热重载失败：{html_lib.escape(str(err_msg))}"
                     msg_en = "Saved, but hot reload failed. Please restart the core on your device."
-                    status_icon = "⚠️"
+                    status_kind = "warning"
             else:
                 msg_zh = "保存失败！请检查 config.yaml 文件权限"
                 msg_en = "Failed to save! Please check file permissions of config.yaml."
-                status_icon = "❌"
+                status_kind = "error"
         elif action == "pull_native":
             old_urls = self.read_urls()
             old_u1 = old_urls[0] if len(old_urls) >= 1 else ""
@@ -626,27 +726,27 @@ class SubscriptionConfigHandler(http.server.BaseHTTPRequestHandler):
                     if st == "reloaded":
                         msg_zh = "原生配置拉取并通过校验，已热重载生效！"
                         msg_en = "Original config fetched, verified, and hot-reloaded!"
-                        status_icon = "✅"
+                        status_kind = "success"
                     elif st == "stopped":
                         msg_zh = "原生配置拉取并通过 mihomo -t 校验！启动核心后生效"
                         msg_en = "Original config fetched and verified! Applies when core starts."
-                        status_icon = "✅"
+                        status_kind = "success"
                     elif st == "other_mode":
                         msg_zh = "原生配置拉取并通过校验！当前为增强模式，切至原生模式后生效"
                         msg_en = "Original config verified! Applies after switching to Original mode."
-                        status_icon = "✅"
+                        status_kind = "success"
                     else:
                         msg_zh = f"原生配置已拉取并校验，但热重载失败：{html_lib.escape(str(err_msg))}"
                         msg_en = "Fetched and verified, but hot reload failed. Restart core on device."
-                        status_icon = "⚠️"
+                        status_kind = "warning"
                 else:
                     msg_zh = f"拉取或校验失败：{html_lib.escape(str(err_detail))}"
                     msg_en = "Fetch or mihomo -t validation failed, please check network or URL."
-                    status_icon = "⚠️"
+                    status_kind = "warning"
             else:
                 msg_zh = "订阅地址不能为空！"
                 msg_en = "Subscription URL cannot be empty!"
-                status_icon = "⚠️"
+                status_kind = "warning"
         else:
             success = self.write_urls([u1, u2, u3, native])
             if success:
@@ -660,102 +760,41 @@ class SubscriptionConfigHandler(http.server.BaseHTTPRequestHandler):
                 if st == "reloaded":
                     msg_zh = "保存成功并已热重载生效！"
                     msg_en = "Saved and hot-reloaded successfully!"
-                    status_icon = "✅"
+                    status_kind = "success"
                 elif st == "failed":
                     msg_zh = f"已保存，但热重载失败：{html_lib.escape(str(err_msg))}"
                     msg_en = "Saved, but hot reload failed. Please restart core on device."
-                    status_icon = "⚠️"
+                    status_kind = "warning"
                 else:
                     msg_zh = "保存成功！"
                     msg_en = "Saved successfully!"
-                    status_icon = "✅"
+                    status_kind = "success"
             else:
                 msg_zh = "保存失败！"
                 msg_en = "Failed to save!"
-                status_icon = "❌"
+                status_kind = "error"
 
         token_q = urllib.parse.quote(self._expected_token(), safe="")
+        msg_zh_cls = "msg-zh status-error" if status_kind == "error" else "msg-zh"
         body_html = f'''<!DOCTYPE html>
 <html>
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
     <title>Dekisugi - 处理结果 / Result</title>
-    <style>
-        * {{ box-sizing: border-box; }}
-        body {{
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-            background: #f3f4f6;
-            margin: 0;
-            padding: 40px 16px;
-            color: #111827;
-            text-align: center;
-        }}
-        .card {{
-            background: #ffffff;
-            padding: 32px 24px;
-            border-radius: 14px;
-            box-shadow: 0 1px 4px rgba(0,0,0,0.06), 0 4px 12px rgba(0,0,0,0.03);
-            max-width: 460px;
-            margin: 0 auto;
-            border: 1px solid #e5e7eb;
-        }}
-        .status-icon {{
-            font-size: 42px;
-            margin-bottom: 16px;
-            line-height: 1;
-        }}
-        .msg-zh {{
-            font-size: 17px;
-            font-weight: 700;
-            color: #1f2937;
-            margin-bottom: 6px;
-        }}
-        .msg-en {{
-            font-size: 13px;
-            color: #6b7280;
-            margin-bottom: 24px;
-            line-height: 1.4;
-        }}
-        .back-btn {{
-            display: inline-flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            padding: 10px 36px;
-            background: linear-gradient(135deg, #4f46e5 0%, #4338ca 100%);
-            color: #ffffff;
-            text-decoration: none;
-            border-radius: 8px;
-            box-shadow: 0 2px 6px rgba(79, 70, 229, 0.28);
-            transition: all 0.15s ease;
-        }}
-        .back-btn:active {{
-            transform: scale(0.98);
-            background: #3730a3;
-        }}
-        .back-zh {{
-            font-size: 15px;
-            font-weight: 600;
-            line-height: 1.2;
-        }}
-        .back-en {{
-            font-size: 11px;
-            font-weight: 400;
-            opacity: 0.85;
-            margin-top: 2px;
-            line-height: 1.2;
-        }}
-    </style>
+    <style>{_MORANDI_WEB_BASE_CSS}</style>
 </head>
 <body>
-    <div class="card">
-        <div class="status-icon">{status_icon}</div>
-        <div class="msg-zh">{msg_zh}</div>
-        <div class="msg-en">{msg_en}</div>
+    <div class="card card-center">
+        <div class="status-icon" data-status="{status_kind}">{_build_status_badge_svg(status_kind)}</div>
+        <div class="{msg_zh_cls}">{msg_zh}</div>
+        <div class="msg-en with-btn">{msg_en}</div>
         <a href="/?t={token_q}" class="back-btn">
-            <span class="back-zh">返回配置页面</span>
-            <span class="back-en">Back to Settings</span>
+            {_SVG_BTN_BACK}
+            <span class="btn-txt">
+                <span class="back-zh">返回配置页面</span>
+                <span class="back-en">Back to Settings</span>
+            </span>
         </a>
     </div>
 </body>

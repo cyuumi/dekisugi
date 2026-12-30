@@ -26,7 +26,7 @@
 
 **dekisugi** is an open-source (GPL-3.0), zero-pip Linux control panel for Mihomo (Clash.Meta). It focuses on predictable core lifecycle management, reliable system network restoration, and native support for both Desktop Mode and SteamOS / Bazzite GameMode.
 
-- **Zero-pip Native GTK3 + Cairo**: Uses only system Python 3, GTK3, Cairo, and `AppIndicator3`/`AyatanaAppIndicator3` fallback under [`dekisugi_app/`](dekisugi_app/). Headless CLI actions (`--start`, `--start-foreground`, `--stop`, `--cleanup-proxy`, `--update`, `--pull-native`) never import GTK or Cairo.
+- **Zero-pip Native GTK3 + Cairo**: Uses only system Python 3, GTK3, Cairo, and `AppIndicator3`/`AyatanaAppIndicator3` fallback under [`dekisugi_app/`](dekisugi_app/). Headless CLI actions (`--start`, `--start-foreground`, `--stop`, `--cleanup-proxy`, `--revoke-permissions`, `--update`, `--pull-native`) never import GTK or Cairo.
 - **Desktop + Fullscreen GameMode UI**: Includes a compact desktop control panel with tray menu alongside a streamlined fullscreen GameMode interface (floating top bar with `LB/RB` Panel/Nodes switching, balanced 50/50 dual columns, DRM display hotplug rescaling, and GameMode-only token-protected QR subscription setup).
 - **Predictable `systemd --user` Lifecycle**: Manages `bin/mihomo` via `dekisugi-core.service` (`Type=notify`), serializes core and system-proxy operations with `CORE_LIFECYCLE_LOCK` / `_SYSTEM_PROXY_LOCK`, refuses to report fake stop success when a process stays alive, and attaches `OnFailure=dekisugi-core-cleanup.service` for crash cleanup.
 - **Suspend/Resume Recovery & Low Idle Overhead**: Subscribes to `org.freedesktop.login1` `PrepareForSleep` via `Gio.DBus` to verify TUN, drop stale connections, and flush DNS after waking up; stops `/proc` metric sampling and backs off polling while hidden in the tray.
@@ -53,7 +53,7 @@
 - **SteamOS / Bazzite Out-of-the-Box Support**
   - Portable `Dekisugi.desktop` + `Start_Dekisugi.sh` launcher (auto-fixes executable bits and updates menu/desktop/autostart/Steam paths when the folder is moved).
   - System proxy mode works without a SteamOS user password; password checks and one-time `pkexec` authorization run only when enabling TUN mode or Portal Bypass.
-  - Registers a non-Steam shortcut with 4 artwork assets on first desktop launch and respects manual removal afterward.
+  - Registers a non-Steam shortcut (`--gamemode`, opening GameMode UI independently of the Desktop tray from Desktop Steam, Big Picture, or Gamescope) with all 5 artwork/icon assets (`p.png`, `.png`, `_hero.png`, `_logo.png`, `_icon.png`) on first desktop launch only on Gamescope-session devices (SteamOS / Bazzite, etc.) and respects manual removal afterward. Standard Ubuntu/Debian desktops are never auto-modified. Add or remove the shortcut anytime under **Advanced → Steam GameMode** (the left navigation rail no longer shows a GameMode icon).
 - **Hardened Self-Updater**
   - Supports TLS 1.2+, fail-closed SHA-256 verification, ELF validation, `.new`/`.old` atomic rollback, multi-route download failover, and download cancelation.
 - **Default Routing Rules**
@@ -66,6 +66,7 @@
 #### Release Variants
 - **Standard (`dekisugi-linux-amd64-<ver>.tar.gz`)**: Bundles the AVX2 (`GOAMD64=v3`) Mihomo core for modern x86_64 CPUs (including Steam Deck and most Bazzite handhelds/desktops).
 - **Compatible (`dekisugi-linux-amd64-<ver>-compatible.tar.gz`)**: Bundles the `GOAMD64=v1` (no-AVX2) core for older CPUs or VMs without AVX2.
+- **ARM64 (`dekisugi-linux-arm64-<ver>.tar.gz`)**: Bundles the `linux-arm64` Mihomo core for 64-bit ARM (`aarch64`) Linux devices.
 
 #### Quick Steps
 1. Download the matching `.tar.gz` archive (prefer `.tar.gz` to preserve executable bits) and extract it to a fixed directory (e.g., `~/Applications/dekisugi`).
@@ -81,9 +82,31 @@
 - **TUN Mode (Recommended for GameMode)**: Uses a Layer-3 `Meta/tun` virtual interface to handle TCP, UDP, and DNS transparently, including native Steam login, friends, multiplayer, and downloads.
 - **System Proxy Mode (Desktop)**: Configures GNOME GSettings, KDE `kioslaverc`, Flatpak user overrides, and `~/.dekisugi` to point at `127.0.0.1:7890` (no root required). Avoids injecting proxy variables into `systemd --user` so desktop shells never retain stale proxy settings after stopping; terminal CLI tools can run `source ~/.dekisugi` on demand or use TUN Mode.
   - Running apps that do not watch desktop proxy changes (such as already-open terminals) pick up the proxy after restarting the app or enabling **Auto Start** and rebooting.
+
+#### Running Apps That Ignore Desktop Proxy Settings (System Proxy Mode)
+
+Some Linux desktop apps and CLI tools (for example, Go/Electron desktop apps such as Antigravity Desktop App, `curl`, `git`, `npm`, `pip`, Node/Python/Rust tools) ignore KDE `kioslaverc` and GNOME GSettings and only read environment variables or launch flags. Dekisugi intentionally avoids injecting proxy variables into `systemd --user` so stopping the proxy never leaves stale ports cached in `plasmashell` / `gnome-shell`. You have three options:
+
+1. **Recommended — Enable TUN Mode**: Transparently captures TCP, UDP, and DNS at Layer 3 with zero per-app configuration.
+2. **Launch from a terminal with proxy env vars** (replace `7890` if you changed `mixed-port`):
+   ```bash
+   # Option A: load the file generated by Dekisugi in System Proxy mode
+   source ~/.dekisugi && <your-app-or-command>
+
+   # Option B: inline per-command variables
+   HTTP_PROXY=http://127.0.0.1:7890 HTTPS_PROXY=http://127.0.0.1:7890 \
+     ALL_PROXY=socks5://127.0.0.1:7890 NO_PROXY="localhost,127.0.0.1,::1" \
+     <your-app-or-command>
+
+   # Option C: Chromium / Electron apps that accept proxy flags directly
+   <electron-app> --proxy-server="http://127.0.0.1:7890"
+   ```
+3. **Override a single app's `.desktop` launcher**: Copy its `.desktop` file to `~/.local/share/applications/` and edit the `Exec=` line to prepend `env HTTP_PROXY=http://127.0.0.1:7890 HTTPS_PROXY=http://127.0.0.1:7890 ALL_PROXY=socks5://127.0.0.1:7890 NO_PROXY=localhost,127.0.0.1,::1` (or append `--proxy-server="http://127.0.0.1:7890"` for Chromium/Electron apps). Note: apps launched with hardcoded env vars must be restarted after stopping Dekisugi.
 - **Stopping & Exiting**:
   - Closing the desktop window hides it to the tray without stopping the core.
   - Clicking **Exit** lets you choose between closing the UI only (keeping the core running) or stopping the core and restoring direct networking (or any previously saved external proxy) before exit.
+- **Uninstalling & Revoking System Permissions**:
+  - Before deleting the extracted folder, revoke any previously granted `setcap` capability and single-user polkit/NetworkManager rules via **Advanced → Revoke System Auth** or by running `python3 dekisugi.py --revoke-permissions` (TUN Mode is switched back to System Proxy mode automatically).
 
 ---
 
@@ -98,6 +121,9 @@ journalctl --user -u dekisugi-core -f
 
 # Stop core and restore direct networking
 python3 dekisugi.py --stop
+
+# Revoke setcap & polkit/NetworkManager rules (also disables TUN mode)
+python3 dekisugi.py --revoke-permissions
 
 # Run the zero-pip automated test suite
 python3 -m unittest discover -s tests -v
@@ -123,7 +149,7 @@ python3 -m unittest discover -s tests -v
 
 **dekisugi** 是一款面向 SteamOS、Bazzite 与常规 Linux 桌面的开源（GPL-3.0）Mihomo 控制面板，强调低占用、稳定的生命周期管理和退出后的网络状态还原，同时提供桌面面板/托盘界面与掌机 GameMode 全屏手柄界面。
 
-- **零 pip 依赖原生 GTK3 + Cairo**：源码位于 [`dekisugi_app/`](dekisugi_app/)，仅依赖系统自带 Python 3、GTK3、Cairo 与 `AppIndicator3`/`AyatanaAppIndicator3` 自动回退；无头 CLI 命令（`--start`、`--start-foreground`、`--stop`、`--cleanup-proxy`、`--update`、`--pull-native`）不加载 GTK/Cairo。
+- **零 pip 依赖原生 GTK3 + Cairo**：源码位于 [`dekisugi_app/`](dekisugi_app/)，仅依赖系统自带 Python 3、GTK3、Cairo 与 `AppIndicator3`/`AyatanaAppIndicator3` 自动回退；无头 CLI 命令（`--start`、`--start-foreground`、`--stop`、`--cleanup-proxy`、`--revoke-permissions`、`--update`、`--pull-native`）不加载 GTK/Cairo。
 - **桌面 + GameMode 双界面**：桌面端提供紧凑面板与托盘菜单，GameMode 提供精简全屏手柄界面（悬浮顶栏 `LB/RB` 切换「面板 / 节点」、对称双列等高布局、外接屏 DRM 热插拔缩放以及仅 GameMode 启用的带令牌扫码订阅配置）。
 - **稳定的 `systemd --user` 托管**：通过 `dekisugi-core.service`（`Type=notify`）运行 `bin/mihomo`，使用 `CORE_LIFECYCLE_LOCK` / `_SYSTEM_PROXY_LOCK` 串行化启停与代理操作；核心未能确认退出时不会假报成功，并配备 `OnFailure=dekisugi-core-cleanup.service` 处理崩溃后的残留代理清理。
 - **休眠唤醒自愈与低后台占用**：通过 `Gio.DBus` 订阅 `org.freedesktop.login1` 的 `PrepareForSleep` 信号，唤醒后核验 TUN、清理旧连接并刷新 DNS；隐藏到托盘时跳过 `/proc` 内存采样并拉长轮询间隔。
@@ -150,7 +176,7 @@ python3 -m unittest discover -s tests -v
 - **SteamOS / Bazzite 适配**
   - 自带便携启动器 `Dekisugi.desktop` 和 `Start_Dekisugi.sh`（自动修复可执行权限，搬移文件夹后可自动修正菜单、桌面、自启及 Steam 快捷方式路径）。
   - 系统代理模式无需设置 SteamOS 用户密码；仅开启 TUN 或禁用门户检测时按需检查密码并通过 `pkexec` 授权一次。
-  - 桌面首启自动注册为 Steam 非游戏应用并生成 4 件套封面，手动删除后不再自动重加。
+  - 仅在具备 `gamescope-session` 的设备（SteamOS / Bazzite 等）上首次启动时自动注册为 Steam 非游戏应用（带 `--gamemode`，无论是桌面 Steam、大屏幕还是 Gamescope 启动都固定进入游戏模式且不干扰桌面托盘）并生成完整 5 张封面与图标（`p.png`、`.png`、`_hero.png`、`_logo.png`、`_icon.png`），手动删除后不再自动重加；普通 Ubuntu / Debian 桌面不会自动写入 Steam。可在 **高级 → 游戏模式入库** 手动添加或移出（左侧导航栏不再常驻游戏模式图标）。
 - **自更新与默认分流规则**
   - 支持 TLS 1.2+、SHA-256 校验、ELF 头检查、`.new`/`.old` 原子回滚、多路线切换与取消下载。
   - [`config/default.yaml`](config/default.yaml) 内置适配 `systemd-resolved` 的 `Fake-IP` DNS 策略、协议嗅探、`gvisor` TUN（IPv4 + IPv6）和 38 个 `.mrs` 二进制规则集（主要面向中国大陆网络环境）。
@@ -162,6 +188,7 @@ python3 -m unittest discover -s tests -v
 #### 发行包说明
 - **Standard（`dekisugi-linux-amd64-<ver>.tar.gz`）**：内置 AVX2（`GOAMD64=v3`）内核，适用于 Steam Deck 及大多数现代 x86_64 设备。
 - **Compatible（`dekisugi-linux-amd64-<ver>-compatible.tar.gz`）**：内置 `GOAMD64=v1`（无 AVX2）内核，适用于老旧 CPU 或未透传 AVX2 的虚拟机。
+- **ARM64（`dekisugi-linux-arm64-<ver>.tar.gz`）**：内置 `linux-arm64` 内核，适用于 64 位 ARM（`aarch64`）Linux 设备。
 
 #### 快速上手
 1. 下载对应的 `.tar.gz` 发行包（推荐 `.tar.gz` 以保留可执行权限），解压到固定目录（如 `~/Applications/dekisugi`）。
@@ -177,9 +204,31 @@ python3 -m unittest discover -s tests -v
 - **TUN 模式（GameMode 推荐）**：通过 `Meta/tun` 虚拟网卡在三层接管 TCP、UDP 与 DNS，覆盖 Steam 原生登录、好友、联机和下载。
 - **系统代理模式（桌面推荐）**：配置 GNOME GSettings、KDE `kioslaverc`、Flatpak 用户覆盖层与 `~/.dekisugi` 指向 `127.0.0.1:7890`（无需 root）。不向 `systemd --user` 注入全局环境变量，避免桌面外壳在停止代理后仍残留旧端口；终端 CLI 工具可按需执行 `source ~/.dekisugi` 或开启 TUN 模式。
   - 在开启代理前已启动且不监听桌面代理变更的应用（如终端工具），重启该应用或开启 **开机自启** 后重启系统即可生效。
+
+#### 系统代理模式下运行不读取系统代理的应用
+
+部分 Linux 桌面应用和命令行工具（如 Antigravity 桌面端等 Electron/Go 应用，以及 `curl`、`git`、`npm`、`pip`、Node/Python/Rust 工具）不会读取 KDE `kioslaverc` 或 GNOME GSettings，只识别环境变量或启动参数。Dekisugi 刻意不向 `systemd --user` 注入全局代理变量，以防止停止代理后 `plasmashell` / `gnome-shell` 缓存失效端口。可以通过以下三种方式处理：
+
+1. **推荐方案：开启 TUN 模式**：在三层透明接管 TCP、UDP 和 DNS，无需给每个应用单独加参数。
+2. **在终端携带环境变量或参数启动**（若修改过 `mixed-port`，请将 `7890` 替换为实际端口）：
+   ```bash
+   # 方式 A：直接加载 Dekisugi 在系统代理模式下生成的环境变量文件
+   source ~/.dekisugi && <应用或命令>
+
+   # 方式 B：单条命令临时注入环境变量
+   HTTP_PROXY=http://127.0.0.1:7890 HTTPS_PROXY=http://127.0.0.1:7890 \
+     ALL_PROXY=socks5://127.0.0.1:7890 NO_PROXY="localhost,127.0.0.1,::1" \
+     <应用或命令>
+
+   # 方式 C：支持代理启动参数的 Chromium / Electron 应用
+   <electron-app> --proxy-server="http://127.0.0.1:7890"
+   ```
+3. **仅修改单个应用的 `.desktop` 快捷方式**：将其 `.desktop` 文件复制到 `~/.local/share/applications/`，在 `Exec=` 行前加上 `env HTTP_PROXY=http://127.0.0.1:7890 HTTPS_PROXY=http://127.0.0.1:7890 ALL_PROXY=socks5://127.0.0.1:7890 NO_PROXY=localhost,127.0.0.1,::1`（Chromium/Electron 应用也可在末尾追加 `--proxy-server="http://127.0.0.1:7890"`）。注意：硬编码环境变量启动的应用，在停止 Dekisugi 后需要重启一次该应用。
 - **关闭与退出**：
   - 点击窗口关闭按钮默认隐藏到托盘，不会停止后台核心。
   - 点击 **退出** 可选择仅退出前端界面（核心继续运行），或停止核心并还原直连（若启动前存在外部代理则按备份还原）后再退出。
+- **卸载与撤销系统授权**：
+  - 删除解压目录前，可在 **高级 → 撤销系统授权** 点击红色按钮（或执行 `python3 dekisugi.py --revoke-permissions`），一键收回 `bin/mihomo` 的 `setcap` 能力并删除单用户 polkit / NetworkManager 规则文件（若当前开启了 TUN 会先自动关闭并切回系统代理）。
 
 ---
 
@@ -194,6 +243,9 @@ journalctl --user -u dekisugi-core -f
 
 # 手动停止核心并还原直连
 python3 dekisugi.py --stop
+
+# 撤销 setcap 与 polkit/NetworkManager 授权规则（同时关闭 TUN 模式）
+python3 dekisugi.py --revoke-permissions
 
 # 运行零依赖自动化测试
 python3 -m unittest discover -s tests -v

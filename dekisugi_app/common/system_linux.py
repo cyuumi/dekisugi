@@ -3,21 +3,35 @@
 import ctypes
 import json
 import os
+import pwd
 import re
 import shutil
 import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
-from dekisugi_app.common.constants import BASE_DIR, GSETTINGS_IGNORE_HOSTS, NO_PROXY_CSV, STOP_SH, _clean_subprocess_env, log_app_error
+from dekisugi_app.common.constants import BASE_DIR, GSETTINGS_IGNORE_HOSTS, NO_PROXY_CSV, STOP_SH, _clean_subprocess_env, is_game_mode_active, log_app_error
 
 _STD_TOOL_DIRS = ("/usr/bin", "/bin", "/usr/sbin", "/sbin", "/usr/local/bin")
 _PROXY_BACKUP_LOCK = threading.Lock()
 CORE_LIFECYCLE_LOCK = threading.RLock()
 _SYSTEM_PROXY_LOCK = threading.Lock()
+
+POLKIT_RESOLVED_RULE_PATH = "/etc/polkit-1/rules.d/99-dekisugi-resolved.rules"
+POLKIT_NM_RELOAD_RULE_PATH = "/etc/polkit-1/rules.d/99-dekisugi-nm-reload.rules"
+NM_CONNECTIVITY_CONF_PATH = "/etc/NetworkManager/conf.d/99-dekisugi-connectivity.conf"
+RESOLVED_ALLOWED_ACTIONS = (
+    "org.freedesktop.resolve1.flush-caches",
+    "org.freedesktop.resolve1.set-dns-servers",
+    "org.freedesktop.resolve1.set-domains",
+    "org.freedesktop.resolve1.set-default-route",
+    "org.freedesktop.resolve1.revert",
+)
+_UNIX_USERNAME_RE = re.compile(r"^[a-z_][a-z0-9_.-]{0,31}$")
 
 
 def resolve_system_tool(name):
@@ -307,8 +321,8 @@ def snapshot_external_system_proxy(base_dir=BASE_DIR):
                         gnome["ignore_hosts"] = ig_out.strip()
                     if has_external:
                         backup["gnome"] = gnome
-    except Exception:
-        pass
+    except Exception as ex:
+        log_app_error("snapshot_external_system_proxy.gnome", ex)
 
     try:
         kread = resolve_system_tool("kreadconfig6") or resolve_system_tool("kreadconfig5")
@@ -331,8 +345,8 @@ def snapshot_external_system_proxy(base_dir=BASE_DIR):
                             has_external = True
                 if has_external:
                     backup["kde"] = kde
-    except Exception:
-        pass
+    except Exception as ex:
+        log_app_error("snapshot_external_system_proxy.kde", ex)
 
     if not backup:
         return False
@@ -512,8 +526,8 @@ def _list_mihomo_pids(base_dir=BASE_DIR):
                     pass
             if matched:
                 pids.append(pid)
-    except Exception:
-        pass
+    except Exception as ex:
+        log_app_error("_list_mihomo_pids", ex)
     return pids
 
 
@@ -668,6 +682,259 @@ def clear_system_proxy_completely(base_dir=BASE_DIR):
     return ok
 
 
+def validate_unix_username(username: str) -> str:
+    """Validate a POSIX username before interpolating it into polkit rules or argv."""
+    user = str(username or "").strip()
+    if not _UNIX_USERNAME_RE.match(user):
+        raise ValueError(f"Invalid Unix username: {user!r}")
+    return user
+
+
+def get_current_unix_username() -> str:
+    """Resolve the current real UID username via passwd database (never trusts $USER)."""
+    return validate_unix_username(pwd.getpwuid(os.getuid()).pw_name)
+
+
+def build_resolved_polkit_rule(username: str) -> str:
+    """Build minimal single-user polkit rule allowing only the 5 required resolve1 actions."""
+    user = validate_unix_username(username)
+    actions_js = ",\n".join(f'        "{act}"' for act in RESOLVED_ALLOWED_ACTIONS)
+    return (
+        "polkit.addRule(function(action, subject) {\n"
+        "    var allowed = [\n"
+        f"{actions_js}\n"
+        "    ];\n"
+        f'    if (subject.user == "{user}" && allowed.indexOf(action.id) >= 0) {{\n'
+        "        return polkit.Result.YES;\n"
+        "    }\n"
+        "});\n"
+    )
+
+
+def build_nm_reload_polkit_rule(username: str) -> str:
+    """Build minimal single-user polkit rule allowing only NetworkManager.reload."""
+    user = validate_unix_username(username)
+    return (
+        "polkit.addRule(function(action, subject) {\n"
+        f'    if (action.id == "org.freedesktop.NetworkManager.reload" && subject.user == "{user}") {{\n'
+        "        return polkit.Result.YES;\n"
+        "    }\n"
+        "});\n"
+    )
+
+
+def build_tun_auth_script(username: str) -> str:
+    """Build root helper script invoked via pkexec with BIN passed as $1."""
+    rule_text = build_resolved_polkit_rule(username)
+    return (
+        "#!/bin/bash\n"
+        "set -euo pipefail\n"
+        'export PATH="/usr/sbin:/sbin:/usr/bin:/bin:${PATH:-}"\n'
+        'BIN="${1:-}"\n'
+        'if [ -z "$BIN" ] || [ ! -f "$BIN" ]; then\n'
+        '    echo "Invalid mihomo binary path" >&2\n'
+        "    exit 2\n"
+        "fi\n"
+        'setcap cap_net_admin,cap_net_bind_service=+ep "$BIN"\n'
+        "mkdir -p /etc/polkit-1/rules.d\n"
+        f"cat > {POLKIT_RESOLVED_RULE_PATH} << 'EOFRULE'\n"
+        f"{rule_text}"
+        "EOFRULE\n"
+        f"chmod 0644 {POLKIT_RESOLVED_RULE_PATH}\n"
+    )
+
+
+def build_portal_auth_script(username: str) -> str:
+    """Build root helper script invoked via pkexec with TARGET=$1 and TARGET_USER=$2."""
+    user = validate_unix_username(username)
+    rule_text = build_nm_reload_polkit_rule(user)
+    return (
+        "#!/bin/bash\n"
+        "set -euo pipefail\n"
+        'export PATH="/usr/sbin:/sbin:/usr/bin:/bin:${PATH:-}"\n'
+        'TARGET="${1:-}"\n'
+        'TARGET_USER="${2:-}"\n'
+        f'if [ "$TARGET" != "{NM_CONNECTIVITY_CONF_PATH}" ]; then\n'
+        '    echo "Unexpected target path" >&2\n'
+        "    exit 2\n"
+        "fi\n"
+        "if [[ ! \"$TARGET_USER\" =~ ^[a-z_][a-z0-9_.-]{0,31}$ ]]; then\n"
+        '    echo "Invalid target user" >&2\n'
+        "    exit 2\n"
+        "fi\n"
+        "mkdir -p /etc/NetworkManager/conf.d\n"
+        'touch "$TARGET"\n'
+        'chown -- "$TARGET_USER" "$TARGET"\n'
+        "chmod 0644 \"$TARGET\"\n"
+        "mkdir -p /etc/polkit-1/rules.d\n"
+        f"cat > {POLKIT_NM_RELOAD_RULE_PATH} << 'EOFRULE'\n"
+        f"{rule_text}"
+        "EOFRULE\n"
+        f"chmod 0644 {POLKIT_NM_RELOAD_RULE_PATH}\n"
+    )
+
+
+def build_revoke_permissions_script() -> str:
+    """Build root helper script removing setcap (on $1 if present) and Dekisugi system rules."""
+    return (
+        "#!/bin/bash\n"
+        "set -euo pipefail\n"
+        'export PATH="/usr/sbin:/sbin:/usr/bin:/bin:${PATH:-}"\n'
+        'BIN="${1:-}"\n'
+        'if [ -n "$BIN" ] && [ -f "$BIN" ] && command -v setcap >/dev/null 2>&1; then\n'
+        '    setcap -r "$BIN" 2>/dev/null || true\n'
+        "fi\n"
+        f"rm -f {POLKIT_RESOLVED_RULE_PATH} {POLKIT_NM_RELOAD_RULE_PATH} {NM_CONNECTIVITY_CONF_PATH}\n"
+        "if command -v nmcli >/dev/null 2>&1; then\n"
+        "    timeout 8 nmcli general reload >/dev/null 2>&1 || true\n"
+        "fi\n"
+    )
+
+
+def _pkcheck_allows_action(action_id: str) -> bool:
+    pkcheck_bin = resolve_system_tool("pkcheck")
+    if not pkcheck_bin:
+        return False
+    ok, _out, _err, rc = run_system_command_capture(
+        [pkcheck_bin, "--action-id", action_id, "--process", str(os.getpid())],
+        timeout=2.0,
+    )
+    return bool(ok and rc == 0)
+
+
+def inspect_elevated_permissions(base_dir=BASE_DIR):
+    """Inspect whether setcap capabilities or Dekisugi polkit/NM system files currently exist."""
+    bin_path = os.path.join(base_dir, "bin", "mihomo")
+    has_cap = False
+    cap_detail = ""
+    getcap_bin = resolve_system_tool("getcap")
+    if getcap_bin and os.path.isfile(bin_path):
+        ok, out_s, _, rc = run_system_command_capture([getcap_bin, bin_path], timeout=2.0)
+        if ok and rc == 0:
+            low = (out_s or "").lower()
+            if "cap_net_admin" in low or "cap_net_bind_service" in low:
+                has_cap = True
+                cap_detail = (out_s or "").strip()
+
+    rules_dir = os.path.dirname(POLKIT_RESOLVED_RULE_PATH)
+    rules_dir_accessible = os.access(rules_dir, os.X_OK) if os.path.isdir(rules_dir) else True
+    has_resolved_rule = os.path.lexists(POLKIT_RESOLVED_RULE_PATH)
+    has_nm_reload_rule = os.path.lexists(POLKIT_NM_RELOAD_RULE_PATH)
+    if not rules_dir_accessible:
+        if not has_resolved_rule and _pkcheck_allows_action("org.freedesktop.resolve1.flush-caches"):
+            has_resolved_rule = True
+        if not has_nm_reload_rule and _pkcheck_allows_action("org.freedesktop.NetworkManager.reload"):
+            has_nm_reload_rule = True
+    has_nm_conf = os.path.lexists(NM_CONNECTIVITY_CONF_PATH)
+
+    present_paths = []
+    if has_cap:
+        present_paths.append(f"{bin_path} (setcap)")
+    if has_resolved_rule:
+        present_paths.append(POLKIT_RESOLVED_RULE_PATH)
+    if has_nm_reload_rule:
+        present_paths.append(POLKIT_NM_RELOAD_RULE_PATH)
+    if has_nm_conf:
+        present_paths.append(NM_CONNECTIVITY_CONF_PATH)
+
+    return {
+        "has_cap": has_cap,
+        "cap_detail": cap_detail,
+        "has_resolved_rule": has_resolved_rule,
+        "has_nm_reload_rule": has_nm_reload_rule,
+        "has_nm_conf": has_nm_conf,
+        "rules_dir_accessible": rules_dir_accessible,
+        "present_paths": present_paths,
+        "has_any": bool(present_paths),
+    }
+
+
+def _select_private_runtime_parent():
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR") or ""
+    if runtime_dir and os.path.isdir(runtime_dir):
+        try:
+            st = os.stat(runtime_dir)
+            if st.st_uid == os.getuid() and (st.st_mode & 0o077) == 0:
+                return runtime_dir
+        except OSError:
+            pass
+    return None
+
+
+def run_pkexec_helper_script(script_content, args=(), prefix="dekisugi_priv_"):
+    """Run a temporary helper script via pkexec inside a 0o700 private directory and always clean up."""
+    parent_dir = _select_private_runtime_parent()
+    tmp_dir = tempfile.mkdtemp(prefix=prefix, dir=parent_dir)
+    helper = ""
+    try:
+        os.chmod(tmp_dir, 0o700)
+        fd, helper = tempfile.mkstemp(prefix="helper_", suffix=".sh", dir=tmp_dir)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(script_content)
+        os.chmod(helper, 0o700)
+        pkexec_bin = resolve_system_tool("pkexec") or "pkexec"
+        bash_bin = resolve_system_tool("bash") or "/bin/bash"
+        subprocess.run(
+            [pkexec_bin, bash_bin, helper] + [str(a) for a in args],
+            env=_clean_subprocess_env(),
+            check=True,
+            close_fds=True,
+        )
+    finally:
+        if helper and os.path.exists(helper):
+            try:
+                os.remove(helper)
+            except OSError:
+                pass
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def authorize_tun_permissions(base_dir=BASE_DIR) -> bool:
+    """Grant cap_net_admin,cap_net_bind_service on bin/mihomo and minimal resolved polkit rule via pkexec."""
+    ensure_mihomo_executable(base_dir)
+    bin_path = os.path.join(base_dir, "bin", "mihomo")
+    if not os.path.isfile(bin_path):
+        return False
+    try:
+        username = get_current_unix_username()
+        script = build_tun_auth_script(username)
+        run_pkexec_helper_script(script, args=(bin_path,), prefix="dekisugi_tun_")
+        getcap_bin = resolve_system_tool("getcap") or "getcap"
+        ok, out_s, _, rc = run_system_command_capture([getcap_bin, bin_path], timeout=2.0)
+        return bool(ok and rc == 0 and "cap_net_admin" in (out_s or "").lower())
+    except Exception as e:
+        log_app_error("authorize_tun_permissions", e)
+        return False
+
+
+def authorize_portal_permissions() -> bool:
+    """Create NM connectivity conf owned by current user and minimal NM reload polkit rule via pkexec."""
+    try:
+        username = get_current_unix_username()
+        script = build_portal_auth_script(username)
+        run_pkexec_helper_script(
+            script,
+            args=(NM_CONNECTIVITY_CONF_PATH, username),
+            prefix="dekisugi_portal_",
+        )
+        return True
+    except Exception as e:
+        log_app_error("authorize_portal_permissions", e)
+        return False
+
+
+def revoke_system_permissions(base_dir=BASE_DIR) -> bool:
+    """Remove setcap on bin/mihomo and delete Dekisugi polkit/NetworkManager system files via pkexec."""
+    bin_path = os.path.join(base_dir, "bin", "mihomo")
+    try:
+        script = build_revoke_permissions_script()
+        run_pkexec_helper_script(script, args=(bin_path,), prefix="dekisugi_revoke_")
+        return True
+    except Exception as e:
+        log_app_error("revoke_system_permissions", e)
+        return False
+
+
 def diagnose_tun_environment(base_dir=BASE_DIR):
     """Diagnose why TUN activation failed and return (code, bilingual_message)."""
     if not os.path.exists("/dev/net/tun"):
@@ -701,8 +968,8 @@ def _flush_linux_dns_caches():
             run_system_command_capture(["systemd-resolve", "--flush-caches"], timeout=1.5, env=env)
         if resolve_system_tool("nscd"):
             run_system_command_capture(["nscd", "-i", "hosts"], timeout=1.5, env=env)
-    except Exception:
-        pass
+    except Exception as ex:
+        log_app_error("_flush_linux_dns_caches", ex)
 
 
 def ensure_mihomo_executable(base_dir=BASE_DIR):
@@ -740,8 +1007,8 @@ def check_user_password_set() -> bool:
             parts = out.split()
             if len(parts) >= 2 and parts[1].upper() in ("NP", "L", "LK"):
                 return False
-    except Exception:
-        pass
+    except Exception as ex:
+        log_app_error("check_user_password_set", ex)
     return True
 
 
@@ -910,11 +1177,7 @@ NotShowIn=gamescope;SteamOS;
 
 
 def _is_gamemode_env(env_dict):
-    return (
-        env_dict.get("XDG_CURRENT_DESKTOP") == "gamescope"
-        or env_dict.get("SteamTenfoot") == "1"
-        or env_dict.get("DEKISUGI_TEST_GAMEMODE") == "1"
-    )
+    return is_game_mode_active(env_dict)
 
 
 def _is_proc_alive_and_not_zombie(pid):
@@ -968,7 +1231,7 @@ def kill_old_gui():
             except (OSError, PermissionError, FileNotFoundError):
                 env = {}
 
-            is_p_game_mode = _is_gamemode_env(env)
+            is_p_game_mode = _is_gamemode_env(env) or ("--gamemode" in cmd) or ("--game-mode" in cmd)
             if is_current_game_mode != is_p_game_mode:
                 continue
 

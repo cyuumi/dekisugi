@@ -1,7 +1,9 @@
 """Dekisugi module: core/compat.py."""
 
 import os
+import platform
 import re
+import struct
 import subprocess
 import threading
 
@@ -12,6 +14,39 @@ _CORE_COMPAT_LOCK = threading.Lock()
 
 
 _CORE_COMPAT_CACHE = {"path": "", "mtime_ns": -1, "size": -1, "result": None}
+
+
+def get_host_arch_tag():
+    """Return normalized host CPU architecture tag ('amd64' or 'arm64')."""
+    mach = (platform.machine() or "").strip().lower()
+    if mach in ("aarch64", "arm64", "armv8l", "armv8b"):
+        return "arm64"
+    if mach in ("x86_64", "amd64", "x64"):
+        return "amd64"
+    return mach or "amd64"
+
+
+def detect_elf_machine(exe_path):
+    """Return normalized ELF e_machine architecture ('amd64', 'arm64', or '')."""
+    if not exe_path or not os.path.isfile(exe_path):
+        return ""
+    try:
+        with open(exe_path, "rb") as f:
+            hdr = f.read(20)
+        if len(hdr) < 20 or hdr[:4] != b"\x7fELF":
+            return ""
+        ei_data = hdr[5]
+        endian = "<" if ei_data == 1 else (">" if ei_data == 2 else "")
+        if not endian:
+            return ""
+        e_machine = struct.unpack(endian + "H", hdr[18:20])[0]
+        if e_machine == 62:
+            return "amd64"
+        if e_machine == 183:
+            return "arm64"
+        return ""
+    except Exception:
+        return ""
 
 
 def is_cpu_avx2_supported():
@@ -144,6 +179,22 @@ def evaluate_core_compatibility(core_goamd64, has_avx2, probe_ran, probe_returnc
 def check_core_cpu_compatibility_for_path(bin_path):
     if not bin_path or not os.path.exists(bin_path):
         return {"is_compatible": True, "core_goamd64": "", "reason_code": "core_missing", "detail_message": ""}
+    host_arch = get_host_arch_tag()
+    bin_arch = detect_elf_machine(bin_path)
+    if host_arch in ("amd64", "arm64") and bin_arch in ("amd64", "arm64") and bin_arch != host_arch:
+        return {
+            "is_compatible": False,
+            "core_goamd64": bin_arch,
+            "reason_code": "arch_mismatch",
+            "detail_message": f"Host={host_arch} Binary={bin_arch}",
+        }
+    if host_arch != "amd64":
+        return {
+            "is_compatible": True,
+            "core_goamd64": bin_arch or host_arch,
+            "reason_code": "compat_core",
+            "detail_message": "",
+        }
     core_arch = detect_core_goamd64(bin_path)
     if not requires_elevated_goamd64(core_arch):
         return evaluate_core_compatibility(core_arch, None, False, 0, "")
@@ -211,6 +262,19 @@ def _cache_incompatible_compat_result(base_dir, reason_code, detail):
 
 
 def build_core_incompatible_dialog_message(compat):
+    if (compat or {}).get("reason_code") == "arch_mismatch":
+        detail = (compat or {}).get("detail_message") or ""
+        host_arch = get_host_arch_tag()
+        bin_arch = (compat or {}).get("core_goamd64") or "unknown"
+        return (
+            f"当前设备架构（{host_arch}）与内置内核架构（{bin_arch}）不匹配，代理核心无法运行。\n"
+            f"{detail}\n\n"
+            f"请前往发布页下载对应架构的安装包（dekisugi-linux-{host_arch}-*.tar.gz）。\n\n"
+            f"是否立即在浏览器中打开发布页？\n\n"
+            f"Bundled core architecture ({bin_arch}) does not match this device ({host_arch}).\n"
+            f"Please download dekisugi-linux-{host_arch}-*.tar.gz from GitHub Releases.\n"
+            f"Open the Releases download page now?"
+        )
     arch = (compat or {}).get("core_goamd64") or "v3"
     return (
         f"当前设备 CPU 不支持标准版内核所需的指令集（GOAMD64={arch} / AVX2），代理核心无法运行。\n\n"
@@ -224,6 +288,15 @@ def build_core_incompatible_dialog_message(compat):
 
 
 def build_core_incompatible_error_message(compat):
+    if (compat or {}).get("reason_code") == "arch_mismatch":
+        host_arch = get_host_arch_tag()
+        bin_arch = (compat or {}).get("core_goamd64") or "unknown"
+        return (
+            f"当前设备架构（{host_arch}）与内置内核架构（{bin_arch}）不匹配，代理核心无法运行。\n"
+            f"请前往发布页下载 dekisugi-linux-{host_arch}-*.tar.gz。\n\n"
+            f"Bundled core architecture ({bin_arch}) does not match this device ({host_arch}).\n"
+            f"Please download dekisugi-linux-{host_arch}-*.tar.gz from GitHub Releases."
+        )
     arch = (compat or {}).get("core_goamd64") or "v3"
     return (
         f"当前设备 CPU 不支持标准版内核所需的指令集（GOAMD64={arch} / AVX2），代理核心无法运行。\n"

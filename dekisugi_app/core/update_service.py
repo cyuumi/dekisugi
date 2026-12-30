@@ -22,7 +22,7 @@ import zipfile
 from dekisugi_app.common.constants import APP_VERSION, BASE_DIR, MAIN_SCRIPT, format_http_error, log_app_error
 from dekisugi_app.common.system_linux import CORE_LIFECYCLE_LOCK, _is_core_process_alive, run_user_systemctl
 from dekisugi_app.core.clash_api import _http_request_with_fallback
-from dekisugi_app.core.compat import check_core_cpu_compatibility, detect_core_goamd64, is_cpu_avx2_supported
+from dekisugi_app.core.compat import check_core_cpu_compatibility, detect_core_goamd64, get_host_arch_tag, is_cpu_avx2_supported
 from dekisugi_app.core.lifecycle import graceful_stop_core
 from dekisugi_app.core.yaml_config import (
     apply_subscription_slots_state,
@@ -58,6 +58,8 @@ SLOW_SWITCH_SKIP_RATIO = 0.85
 _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _PANEL_NAME_RE = re.compile(r"(?:^|[-_.])(panel|lite|light)(?:[-_.]|$)", re.IGNORECASE)
 _COMPAT_NAME_RE = re.compile(r"(?:^|[-_.])(compatible|compat|no[-_]?avx\d*|goamd64[-_]?v1|v1(?!\.\d))(?:[-_.]|$)", re.IGNORECASE)
+_ARM64_NAME_RE = re.compile(r"(?:^|[-_.])(arm64|aarch64)(?:[-_.]|$)", re.IGNORECASE)
+_AMD64_NAME_RE = re.compile(r"(?:^|[-_.])(amd64|x86_64|x64)(?:[-_.]|$)", re.IGNORECASE)
 
 
 def _make_tls12_context():
@@ -97,9 +99,13 @@ def _strip_archive_exts(name):
 
 
 class UpdateService:
-    """In-app self-updater with _panel light updates, AVX2 dual-package selection, SHA-256 Fail-Closed, and atomic rollback."""
+    """In-app self-updater with multi-arch (amd64 / amd64-compatible / arm64) selection, SHA-256 Fail-Closed, and atomic rollback."""
 
     RELEASES_PAGE_URL = "https://github.com/cyuumi/dekisugi/releases/latest"
+
+    @staticmethod
+    def get_host_arch_tag():
+        return get_host_arch_tag()
 
     @staticmethod
     def is_cpu_avx2_supported():
@@ -107,6 +113,8 @@ class UpdateService:
 
     @staticmethod
     def should_prefer_compatible_package(base_dir=BASE_DIR):
+        if get_host_arch_tag() != "amd64":
+            return False
         if not is_cpu_avx2_supported():
             return True
         bin_path = os.path.join(base_dir, "bin", "mihomo")
@@ -163,8 +171,14 @@ class UpdateService:
             return False
 
     @staticmethod
-    def select_release_assets(assets, prefer_compatible):
-        """Split release assets into (full_asset, panel_asset) for Linux."""
+    def select_release_assets(assets, prefer_compatible, target_arch=None):
+        """Split release assets into (full_asset, panel_asset) for Linux matching target_arch."""
+        arch = str(target_arch or get_host_arch_tag() or "amd64").strip().lower()
+        if arch in ("aarch64", "arm64", "armv8l", "armv8b"):
+            arch = "arm64"
+        elif arch in ("x86_64", "amd64", "x64"):
+            arch = "amd64"
+
         panel_assets = []
         compat_assets = []
         std_assets = []
@@ -183,15 +197,27 @@ class UpdateService:
                 continue
 
             base_name = _strip_archive_exts(name)
+            is_panel = bool(_PANEL_NAME_RE.search(base_name))
+            is_arm64 = bool(_ARM64_NAME_RE.search(base_name))
+            is_amd64 = bool(_AMD64_NAME_RE.search(base_name))
+
             score = 0
             if "linux" in low:
                 score += 40
-            if "amd64" in low or "x86_64" in low:
-                score += 20
+            if arch == "arm64":
+                if is_amd64 or (not is_panel and not is_arm64):
+                    continue
+                if is_arm64:
+                    score += 20
+            elif arch == "amd64":
+                if is_arm64:
+                    continue
+                if is_amd64:
+                    score += 20
             if low.endswith((".tar.gz", ".tgz")):
                 score += 5
 
-            if _PANEL_NAME_RE.search(base_name):
+            if is_panel:
                 panel_assets.append((score, a))
             elif _COMPAT_NAME_RE.search(base_name):
                 compat_assets.append((score, a))
@@ -203,7 +229,9 @@ class UpdateService:
         std_assets.sort(key=lambda x: x[0], reverse=True)
 
         panel_asset = panel_assets[0][1] if panel_assets else None
-        if prefer_compatible:
+        if arch == "arm64":
+            full_asset = std_assets[0][1] if std_assets else None
+        elif prefer_compatible:
             full_asset = compat_assets[0][1] if compat_assets else None
         else:
             full_asset = std_assets[0][1] if std_assets else None
@@ -674,8 +702,8 @@ class UpdateService:
                 if rel.endswith((".py", ".sh", ".desktop")) or rel.startswith("bin" + os.sep):
                     try:
                         os.chmod(dst_f, 0o755)
-                    except Exception:
-                        pass
+                    except Exception as ex:
+                        log_app_error(f"UpdateService.chmod({rel})", ex)
 
     @classmethod
     def check_for_updates(cls, win):
@@ -711,15 +739,16 @@ class UpdateService:
                     GLib.idle_add(_up_to_date)
                     return
 
+                host_arch = cls.get_host_arch_tag()
                 prefer_compat = cls.should_prefer_compatible_package(win.base_dir)
-                avx2 = not prefer_compat
+                avx2 = (host_arch == "amd64" and not prefer_compat)
                 assets = release.get("assets") or []
-                full_asset, panel_asset = cls.select_release_assets(assets, prefer_compatible=prefer_compat)
+                full_asset, panel_asset = cls.select_release_assets(assets, prefer_compatible=prefer_compat, target_arch=host_arch)
                 if not full_asset and not panel_asset:
                     def _no_asset():
                         CenterMsgBox.show_warning(
                             win,
-                            f"发现新版本 {remote_ver}，但未找到适配当前架构的下载包。\nNew version {remote_ver} found, but no compatible Linux archive asset is attached.",
+                            f"发现新版本 {remote_ver}，但未找到适配当前架构 ({host_arch}) 的下载包。\nNew version {remote_ver} found, but no compatible Linux ({host_arch}) archive asset is attached.",
                             title="检查更新 / Check Update",
                         )
                         return False
@@ -748,6 +777,7 @@ class UpdateService:
                         panel_sha=panel_sha,
                         panel_name=panel_name,
                         can_panel=can_panel,
+                        host_arch=host_arch,
                     ) or False
                 )
             except Exception as ex:
@@ -777,6 +807,7 @@ class UpdateService:
         panel_sha="",
         panel_name="",
         can_panel=False,
+        host_arch="amd64",
     ):
         from dekisugi_app.ui.dialogs import _make_bilingual_dialog_btn, attach_dialog_to_parent, draw_vector_badge
         from dekisugi_app.ui.gtk_compat import Gtk
@@ -796,7 +827,7 @@ class UpdateService:
         top.pack_start(badge, False, False, 0)
 
         hdr = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        arch_tag = "Standard (AVX2)" if avx2 else "Compatible (v1)"
+        arch_tag = "ARM64 (aarch64)" if host_arch == "arm64" else ("Standard (AVX2)" if avx2 else "Compatible (v1)")
         l1 = Gtk.Label(label=f"发现新版本 {remote_ver} (当前 {APP_VERSION}) / New Version {remote_ver}")
         l1.get_style_context().add_class("msgbox-body-title")
         l1.set_xalign(0.0)
@@ -967,8 +998,8 @@ class UpdateService:
                         try:
                             with CORE_LIFECYCLE_LOCK:
                                 run_user_systemctl(["start", "dekisugi-core"], check=False)
-                        except Exception:
-                            pass
+                        except Exception as ex:
+                            log_app_error("UpdateService.restart_core", ex)
                     # Shell-free restart passing --restart-wait <pid> BEFORE single-instance lock acquisition
                     clean_args = []
                     skip_next = False
