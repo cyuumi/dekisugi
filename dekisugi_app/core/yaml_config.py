@@ -350,20 +350,29 @@ def save_subscription_urls_to_yaml(config_dir, urls):
     with open(yaml_file, "r", encoding="utf-8") as f:
         content = f.read()
     norm_urls = [(urls[i].strip() if i < len(urls) and urls[i] else "") for i in range(3)]
+    default_yaml = os.path.join(config_dir, "default.yaml")
+    if "1.Main" not in content and os.path.isfile(default_yaml):
+        saved_tun = is_tun_enabled_in_yaml(content)
+        saved_secret = extract_secret_from_yaml(content)
+        saved_controller = extract_external_controller_from_yaml(content)
+        m_mode = re.search(r"(?im)^mode:\s*([^\s#]+)", content)
+        saved_mode = m_mode.group(1).strip() if m_mode else ""
+        with open(default_yaml, "r", encoding="utf-8") as df:
+            content = df.read()
+        content = update_yaml_tun_enable(content, saved_tun)
+        if saved_mode:
+            content = re.sub(r"(?im)^mode:\s*[^\s#]+", f"mode: {saved_mode}", content, count=1)
+        if saved_secret:
+            content = update_yaml_secret(content, saved_secret)
+        if saved_controller:
+            content = update_yaml_external_controller(content, saved_controller)
     slots = [
         ("1.Main", "1.主要地址"),
         ("2.Back", "2.备用地址"),
         ("3.Extra", "3.额外地址"),
     ]
-    for i, (slot_name, legacy_name) in enumerate(slots):
+    for i, (slot_name, _legacy_name) in enumerate(slots):
         url = norm_urls[i]
-        if slot_name not in content and legacy_name in content:
-            default_yaml = os.path.join(config_dir, "default.yaml")
-            if os.path.exists(default_yaml):
-                saved_tun = is_tun_enabled_in_yaml(content)
-                with open(default_yaml, "r", encoding="utf-8") as df:
-                    content = df.read()
-                content = update_yaml_tun_enable(content, saved_tun)
         if not url:
             proxy_cache = os.path.join(config_dir, "proxies", f"{slot_name}.yaml")
             if os.path.exists(proxy_cache):

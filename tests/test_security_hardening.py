@@ -11,6 +11,7 @@ directory so live config/log/ files are never modified.
 import hashlib
 import http.server
 import importlib.util
+import inspect
 import os
 import re
 import shutil
@@ -664,6 +665,52 @@ class TestSecurityHardening(unittest.TestCase):
         self.assertTrue(ok_ov, ov_err)
         self.assertTrue(os.path.isfile(os.path.join(fresh_cfg2, "config.yaml")))
         self.assertTrue(os.path.isfile(eff_path))
+
+    # Proxy cleanup hygiene, non-KDE guards, slot self-heal, and Custom badge constraints
+    def test_proxy_scripts_hygiene_and_custom_badge_constraints(self):
+        self.assertNotIn("nmcli general reload", constants.STOP_SH)
+        clear_src = inspect.getsource(system_linux._clear_dekisugi_env_only)
+        self.assertNotIn("nmcli general reload", clear_src)
+
+        apply_src = inspect.getsource(system_linux.apply_system_proxy_port)
+        self.assertNotIn("systemctl --user set-environment", constants.START_SH)
+        self.assertNotIn("systemctl --user set-environment", apply_src)
+        self.assertIn("systemctl --user unset-environment", constants.STOP_SH)
+        self.assertIn("systemctl --user unset-environment", clear_src)
+
+        self.assertIn('[ -n "$KWRITE_CMD" ]', constants.START_SH)
+        self.assertIn('[ -n "$KWRITE_CMD" ]', apply_src)
+        self.assertNotIn("\n$KWRITE_CMD ", constants.START_SH)
+        self.assertNotIn("\n$KWRITE_CMD ", apply_src)
+
+        # Non-template config.yaml self-heals from default.yaml preserving TUN state
+        heal_cfg = os.path.join(self.tmp, "heal_slot", "config")
+        os.makedirs(heal_cfg, exist_ok=True)
+        shutil.copy2(os.path.join(REPO_ROOT, "config", "default.yaml"), os.path.join(heal_cfg, "default.yaml"))
+        with open(os.path.join(heal_cfg, "config.yaml"), "w", encoding="utf-8") as f:
+            f.write("mixed-port: 7890\nmode: global\ntun:\n  enable: true\nproxies:\n  - name: p1\n")
+        self.assertTrue(save_subscription_urls_to_yaml(heal_cfg, ["https://example.com/healed", "", ""]))
+        with open(os.path.join(heal_cfg, "config.yaml"), "r", encoding="utf-8") as f:
+            healed = f.read()
+        self.assertIn("1.Main:", healed)
+        self.assertIn("https://example.com/healed", healed)
+        self.assertIn("enable: true", healed)
+
+        # Custom button always shows numeric count (including 0) and has no hover tooltip
+        import ast
+        dash_path = os.path.join(REPO_ROOT, "dekisugi_app", "ui", "dashboard_mixin.py")
+        with open(dash_path, "r", encoding="utf-8") as f:
+            dash_src = f.read()
+        tree = ast.parse(dash_src, filename=dash_path)
+        cls_node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "DashboardMixin")
+        build_fn = next(n for n in cls_node.body if isinstance(n, ast.FunctionDef) and n.name == "_build_custom_nodes_btn")
+        ref_fn = next(n for n in cls_node.body if isinstance(n, ast.FunctionDef) and n.name == "refresh_custom_nodes_entry_state")
+        build_src = ast.get_source_segment(dash_src, build_fn)
+        ref_src = ast.get_source_segment(dash_src, ref_fn)
+        self.assertNotIn("set_tooltip_text", build_src)
+        self.assertNotIn("set_tooltip_text", ref_src)
+        self.assertNotIn("lbl_custom_count.hide()", ref_src)
+        self.assertIn("lbl_custom_count.show()", ref_src)
 
 
 if __name__ == "__main__":

@@ -45,5 +45,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Hardened self-updater & clean release packaging**:
   - Enforced TLS 1.2+, fail-closed SHA-256 verification, ELF header checks, `.new`/`.old` atomic rollback, write-exclusion protecting user configs and `overrides/`, dynamic `mixed-port` probing, multi-route download failover, download cancelation, shell-free `--restart-wait`, and startup cleanup/auto-heal.
   - Bootstraps `config/config.yaml` automatically from `config/default.yaml` on fresh installs and ships clean Standard (AVX2) and Compatible (non-AVX2) release archives without stray `cache.db`.
+  - Removed unnecessary `nmcli general reload` from stop/cleanup scripts (eliminating unsolicited polkit prompts and 8s stop stalls on fresh GNOME/KDE installs) and added timeouts to Portal Bypass reloads.
+  - Guarded KDE proxy tools (`kwriteconfig`/`qdbus`) with `command -v` checks for clean GNOME and non-KDE desktop compatibility.
+  - Stopped injecting `http_proxy`/`HTTPS_PROXY` into `systemd --user` (preventing `plasmashell`/`gnome-shell` from inheriting sticky proxy vars that survive Stop), while keeping `unset-environment` on stop for legacy cleanup.
+  - Self-heals non-template `config.yaml` from `default.yaml` when saving Enhanced Mode URLs, keeps the numeric count badge visible (including `0`) on the `Custom` button, and removed its hover tooltip.
 - **Path guards, FD isolation & proxy restore**:
   - Added `resolve_safe_provider_dest_path`, `resolve_system_tool`, timeout-safe dual-pipe `run_system_command_capture`, `start_process_with_log_fd` (`close_fds` + `pass_fds`), path-scoped `_list_mihomo_pids`, `terminate_process_with_confirm`, transactional external proxy restore, thread-safe `ProxyPreloadCache`, and explicit `core_stopped` nodes state.

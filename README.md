@@ -79,7 +79,7 @@
 ### Proxy Modes & Network Restoration
 
 - **TUN Mode (Recommended for GameMode)**: Uses a Layer-3 `Meta/tun` virtual interface to handle TCP, UDP, and DNS transparently, including native Steam login, friends, multiplayer, and downloads.
-- **System Proxy Mode (Desktop)**: Configures GNOME GSettings, KDE `kioslaverc`, Flatpak user overrides, `systemd --user` environment variables, and `~/.dekisugi` to point at `127.0.0.1:7890` (no root required).
+- **System Proxy Mode (Desktop)**: Configures GNOME GSettings, KDE `kioslaverc`, Flatpak user overrides, and `~/.dekisugi` to point at `127.0.0.1:7890` (no root required). Avoids injecting proxy variables into `systemd --user` so desktop shells never retain stale proxy settings after stopping; terminal CLI tools can run `source ~/.dekisugi` on demand or use TUN Mode.
   - Running apps that do not watch desktop proxy changes (such as already-open terminals) pick up the proxy after restarting the app or enabling **Auto Start** and rebooting.
 - **Stopping & Exiting**:
   - Closing the desktop window hides it to the tray without stopping the core.
@@ -175,7 +175,7 @@ python3 -m unittest discover -s tests -v
 ### 运行模式与网络还原说明
 
 - **TUN 模式（GameMode 推荐）**：通过 `Meta/tun` 虚拟网卡在三层接管 TCP、UDP 与 DNS，覆盖 Steam 原生登录、好友、联机和下载。
-- **系统代理模式（桌面推荐）**：配置 GNOME GSettings、KDE `kioslaverc`、Flatpak 用户覆盖层、`systemd --user` 环境变量与 `~/.dekisugi` 指向 `127.0.0.1:7890`（无需 root）。
+- **系统代理模式（桌面推荐）**：配置 GNOME GSettings、KDE `kioslaverc`、Flatpak 用户覆盖层与 `~/.dekisugi` 指向 `127.0.0.1:7890`（无需 root）。不向 `systemd --user` 注入全局环境变量，避免桌面外壳在停止代理后仍残留旧端口；终端 CLI 工具可按需执行 `source ~/.dekisugi` 或开启 TUN 模式。
   - 在开启代理前已启动且不监听桌面代理变更的应用（如终端工具），重启该应用或开启 **开机自启** 后重启系统即可生效。
 - **关闭与退出**：
   - 点击窗口关闭按钮默认隐藏到托盘，不会停止后台核心。

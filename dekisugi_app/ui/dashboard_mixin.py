@@ -96,6 +96,11 @@ class DashboardMixin:
         try:
             with open(yaml_file, "r", encoding="utf-8") as f:
                 content = f.read()
+            if "1.Main" not in content and "1.主要地址" not in content:
+                saved = list(self.settings.get("urls", ["", "", ""]))
+                while len(saved) < 3:
+                    saved.append("")
+                return [(u or "").strip() for u in saved[:3]]
             return extract_subscription_urls(content)
         except Exception:
             return ["", "", ""]
@@ -516,7 +521,6 @@ class DashboardMixin:
         inner.pack_end(self.lbl_custom_count, False, False, 0)
 
         btn.add(inner)
-        btn.set_tooltip_text("管理自定义单节点与三态 Chain-Relay 链式代理")
         btn.connect("clicked", self._on_open_custom_nodes)
         return btn
 
@@ -549,21 +553,12 @@ class DashboardMixin:
         self._sync_enhanced_panel_state(is_native)
         self.btn_custom_nodes.set_sensitive(not is_native)
         try:
-            enabled_total, enabled_exits = get_custom_nodes_summary(BASE_DIR)
+            enabled_total, _enabled_exits = get_custom_nodes_summary(self.base_dir)
         except Exception:
-            enabled_total, enabled_exits = (0, 0)
+            enabled_total = 0
         if hasattr(self, "lbl_custom_count") and self.lbl_custom_count is not None:
             self.lbl_custom_count.set_text(str(enabled_total))
-            if enabled_total > 0:
-                self.lbl_custom_count.show()
-            else:
-                self.lbl_custom_count.hide()
-        tip = (
-            "原生模式下已禁用自定义节点 / Disabled in Original Mode"
-            if is_native
-            else f"自定义节点：{enabled_total} 个已启用（其中落地 Exit：{enabled_exits} 个）"
-        )
-        self.btn_custom_nodes.set_tooltip_text(tip)
+            self.lbl_custom_count.show()
 
 
     def _on_open_custom_nodes(self, _btn):
@@ -1982,57 +1977,55 @@ class DashboardMixin:
 
 
     def _is_desktop_proxy_already_synced(self, proxy_port: int) -> bool:
-        """检查 KDE kioslaverc 与 systemd 用户会话代理环境变量是否已是目标状态，避免重复触发桌面代理重载"""
+        """检查当前桌面（KDE kioslaverc / GNOME gsettings）系统代理是否已指向目标端口，避免重复重载。"""
+        checked = False
         try:
-            kioslaverc = os.path.expanduser("~/.config/kioslaverc")
-            if not os.path.exists(kioslaverc):
-                return False
-            kv = {}
-            in_proxy_group = False
-            with open(kioslaverc, "r", encoding="utf-8", errors="replace") as f:
-                for raw_line in f:
-                    line = raw_line.strip()
-                    if not line or line.startswith("#") or line.startswith(";"):
-                        continue
-                    if line.startswith("[") and line.endswith("]"):
-                        in_proxy_group = (line == "[Proxy Settings]")
-                        continue
-                    if in_proxy_group and "=" in line:
-                        k, v = line.split("=", 1)
-                        kv[k.strip()] = v.strip()
+            has_kde = bool(resolve_system_tool("kwriteconfig6") or resolve_system_tool("kwriteconfig5"))
+            if has_kde:
+                checked = True
+                kioslaverc = os.path.expanduser("~/.config/kioslaverc")
+                if not os.path.exists(kioslaverc):
+                    return False
+                kv = {}
+                in_proxy_group = False
+                with open(kioslaverc, "r", encoding="utf-8", errors="replace") as f:
+                    for raw_line in f:
+                        line = raw_line.strip()
+                        if not line or line.startswith("#") or line.startswith(";"):
+                            continue
+                        if line.startswith("[") and line.endswith("]"):
+                            in_proxy_group = (line == "[Proxy Settings]")
+                            continue
+                        if in_proxy_group and "=" in line:
+                            k, v = line.split("=", 1)
+                            kv[k.strip()] = v.strip()
 
-            expected_http = f"http://127.0.0.1 {proxy_port}"
-            if (
-                kv.get("ProxyType") != "1"
-                or kv.get("httpProxy") != expected_http
-                or kv.get("httpsProxy") != expected_http
-                or kv.get("NoProxyFor") != NO_PROXY_CSV
-            ):
-                return False
+                expected_http = f"http://127.0.0.1 {proxy_port}"
+                if (
+                    kv.get("ProxyType") != "1"
+                    or kv.get("httpProxy") != expected_http
+                    or kv.get("httpsProxy") != expected_http
+                    or kv.get("NoProxyFor") != NO_PROXY_CSV
+                ):
+                    return False
 
-            res = run_user_systemctl(["show-environment"], timeout=3)
-            if res.returncode != 0:
-                return False
-            env_map = {}
-            for raw_line in (res.stdout or "").splitlines():
-                if "=" not in raw_line:
-                    continue
-                k, v = raw_line.split("=", 1)
-                v = v.strip()
-                if v.startswith("$'") and v.endswith("'") and len(v) >= 3:
-                    v = v[2:-1]
-                elif len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
-                    v = v[1:-1]
-                env_map[k.strip()] = v
-
-            if env_map.get("http_proxy") != f"http://127.0.0.1:{proxy_port}":
-                return False
-            no_proxy_val = env_map.get("no_proxy") or env_map.get("NO_PROXY") or ""
-            if no_proxy_val != NO_PROXY_CSV:
-                return False
-            if "steamconnecttest.com" not in no_proxy_val or "*.steamserver.net" not in no_proxy_val:
-                return False
-            return True
+            if resolve_system_tool("gsettings"):
+                checked = True
+                m_res = subprocess.run(
+                    ["gsettings", "get", "org.gnome.system.proxy", "mode"],
+                    capture_output=True, text=True, timeout=2,
+                )
+                p_res = subprocess.run(
+                    ["gsettings", "get", "org.gnome.system.proxy.http", "port"],
+                    capture_output=True, text=True, timeout=2,
+                )
+                if m_res.returncode != 0 or p_res.returncode != 0:
+                    return False
+                if m_res.stdout.strip().strip("'\"") != "manual":
+                    return False
+                if p_res.stdout.strip() != str(proxy_port):
+                    return False
+            return checked
         except Exception:
             return False
 
@@ -2855,7 +2848,7 @@ class DashboardMixin:
                     try:
                         with open(target, "w") as f:
                             f.write("[connectivity]\nuri=\ninterval=0\n")
-                        subprocess.run(["nmcli", "general", "reload"], check=True)
+                        subprocess.run(["nmcli", "general", "reload"], check=True, timeout=8, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                         GLib.idle_add(lambda: self._toast("✅ Network check disabled (fixed)"))
                         GLib.idle_add(lambda: self._safe_sync_portal_switches(True))
                     except Exception as e:
@@ -2870,7 +2863,7 @@ class DashboardMixin:
                     try:
                         with open(target, "w") as f:
                             f.write("\n")
-                        subprocess.run(["nmcli", "general", "reload"], check=True)
+                        subprocess.run(["nmcli", "general", "reload"], check=True, timeout=8, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                         GLib.idle_add(lambda: self._toast("✅ Default network check restored"))
                         GLib.idle_add(lambda: self._safe_sync_portal_switches(False))
                     except Exception as e:
@@ -2957,7 +2950,7 @@ NotShowIn=gamescope;SteamOS;
             try:
                 with open(target, "w") as f:
                     f.write("[connectivity]\nuri=\ninterval=0\n")
-                subprocess.run(["nmcli", "general", "reload"], check=True)
+                subprocess.run(["nmcli", "general", "reload"], check=True, timeout=8, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 GLib.idle_add(lambda: self._toast("✅ Network check fixed"))
                 GLib.idle_add(lambda: self._safe_sync_portal_switches(True))
             except Exception as e:
@@ -2974,7 +2967,7 @@ NotShowIn=gamescope;SteamOS;
             try:
                 with open(target, "w") as f:
                     f.write("\n")  # 清空文件即可恢复默认的 20-connectivity.conf 配置
-                subprocess.run(["nmcli", "general", "reload"], check=True)
+                subprocess.run(["nmcli", "general", "reload"], check=True, timeout=8, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 GLib.idle_add(lambda: self._toast("✅ Default network check restored"))
                 GLib.idle_add(lambda: self._safe_sync_portal_switches(False))
             except Exception as e:

@@ -560,21 +560,26 @@ def apply_system_proxy_port(proxy_port, base_dir=BASE_DIR):
             f'NO_PROXY_CSV="{NO_PROXY_CSV}"\n'
             f'GSETTINGS_IGNORE_HOSTS="{GSETTINGS_IGNORE_HOSTS}"\n'
         ) + r'''
-if command -v kwriteconfig6 &> /dev/null; then
+KWRITE_CMD=""
+QDBUS_CMD=""
+KDED_SRV=""
+if command -v kwriteconfig6 &>/dev/null; then
     KWRITE_CMD="kwriteconfig6"
-    if command -v qdbus-qt6 &> /dev/null; then QDBUS_CMD="qdbus-qt6"; else QDBUS_CMD="qdbus6"; fi
+    if command -v qdbus-qt6 &>/dev/null; then QDBUS_CMD="qdbus-qt6"; elif command -v qdbus6 &>/dev/null; then QDBUS_CMD="qdbus6"; fi
     KDED_SRV="org.kde.kded6"
-else
+elif command -v kwriteconfig5 &>/dev/null; then
     KWRITE_CMD="kwriteconfig5"
-    QDBUS_CMD="qdbus"
+    if command -v qdbus &>/dev/null; then QDBUS_CMD="qdbus"; fi
     KDED_SRV="org.kde.kded5"
 fi
 
-$KWRITE_CMD --file kioslaverc --group "Proxy Settings" --key ProxyType 1
-$KWRITE_CMD --file kioslaverc --group "Proxy Settings" --key httpProxy "http://127.0.0.1 $PROXY_PORT"
-$KWRITE_CMD --file kioslaverc --group "Proxy Settings" --key httpsProxy "http://127.0.0.1 $PROXY_PORT"
-$KWRITE_CMD --file kioslaverc --group "Proxy Settings" --key socksProxy "socks://127.0.0.1 $PROXY_PORT"
-$KWRITE_CMD --file kioslaverc --group "Proxy Settings" --key NoProxyFor "$NO_PROXY_CSV"
+if [ -n "$KWRITE_CMD" ]; then
+    "$KWRITE_CMD" --file kioslaverc --group "Proxy Settings" --key ProxyType 1
+    "$KWRITE_CMD" --file kioslaverc --group "Proxy Settings" --key httpProxy "http://127.0.0.1 $PROXY_PORT"
+    "$KWRITE_CMD" --file kioslaverc --group "Proxy Settings" --key httpsProxy "http://127.0.0.1 $PROXY_PORT"
+    "$KWRITE_CMD" --file kioslaverc --group "Proxy Settings" --key socksProxy "socks://127.0.0.1 $PROXY_PORT"
+    "$KWRITE_CMD" --file kioslaverc --group "Proxy Settings" --key NoProxyFor "$NO_PROXY_CSV"
+fi
 
 if command -v gsettings &> /dev/null; then
     gsettings set org.gnome.system.proxy mode 'manual'
@@ -587,7 +592,9 @@ if command -v gsettings &> /dev/null; then
     gsettings set org.gnome.system.proxy ignore-hosts "$GSETTINGS_IGNORE_HOSTS"
 fi
 
-$QDBUS_CMD $KDED_SRV /kded ${KDED_SRV}.loadModule proxy || $QDBUS_CMD $KDED_SRV /kded loadModule proxy 2>/dev/null || true
+if [ -n "$QDBUS_CMD" ] && [ -n "$KDED_SRV" ]; then
+    "$QDBUS_CMD" "$KDED_SRV" /kded "${KDED_SRV}.loadModule" proxy 2>/dev/null || "$QDBUS_CMD" "$KDED_SRV" /kded loadModule proxy 2>/dev/null || true
+fi
 for QDBUS_BIN in qdbus-qt6 qdbus6 qdbus; do
     if command -v "$QDBUS_BIN" &>/dev/null; then
         "$QDBUS_BIN" org.kde.klauncher6 /KIO/Scheduler org.kde.KIO.Scheduler.reparseConfiguration "" 2>/dev/null || \
@@ -608,8 +615,6 @@ echo "export NO_PROXY=\"$NO_PROXY_CSV\"" >> "$ENV_FILE"
 if command -v flatpak &> /dev/null; then
     flatpak override --user --env=http_proxy="http://127.0.0.1:$PROXY_PORT" --env=https_proxy="http://127.0.0.1:$PROXY_PORT" --env=all_proxy="socks5://127.0.0.1:$PROXY_PORT" --env=no_proxy="$NO_PROXY_CSV" 2>/dev/null || true
 fi
-
-systemctl --user set-environment http_proxy="http://127.0.0.1:$PROXY_PORT" https_proxy="http://127.0.0.1:$PROXY_PORT" all_proxy="socks5://127.0.0.1:$PROXY_PORT" HTTP_PROXY="http://127.0.0.1:$PROXY_PORT" HTTPS_PROXY="http://127.0.0.1:$PROXY_PORT" ALL_PROXY="socks5://127.0.0.1:$PROXY_PORT" no_proxy="$NO_PROXY_CSV" NO_PROXY="$NO_PROXY_CSV" 2>/dev/null || true
 '''
         try:
             bash_bin = resolve_system_tool("bash") or "/bin/bash"
@@ -636,7 +641,6 @@ if command -v flatpak &>/dev/null; then
     flatpak override --user --unset-env=http_proxy --unset-env=https_proxy --unset-env=all_proxy --unset-env=HTTP_PROXY --unset-env=HTTPS_PROXY --unset-env=ALL_PROXY --unset-env=no_proxy --unset-env=NO_PROXY 2>/dev/null || true
 fi
 systemctl --user unset-environment http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY no_proxy NO_PROXY 2>/dev/null || true
-nmcli general reload 2>/dev/null || true
 '''
     bash_bin = resolve_system_tool("bash") or "/bin/bash"
     run_system_command_capture([bash_bin, "-c", env_cleanup], timeout=5.0)

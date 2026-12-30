@@ -248,22 +248,29 @@ TUN_STATUS=$(awk '
     }
 ' "$CONFIG_PATH")
 
-# 检测使用 KDE 5 还是 KDE 6
-if command -v kwriteconfig6 &> /dev/null; then
+# 检测使用 KDE 5 还是 KDE 6（非 KDE 桌面如 GNOME 下保持为空）
+KWRITE_CMD=""
+QDBUS_CMD=""
+KDED_SRV=""
+if command -v kwriteconfig6 &>/dev/null; then
     KWRITE_CMD="kwriteconfig6"
-    if command -v qdbus-qt6 &> /dev/null; then
+    if command -v qdbus-qt6 &>/dev/null; then
         QDBUS_CMD="qdbus-qt6"
-    else
+    elif command -v qdbus6 &>/dev/null; then
         QDBUS_CMD="qdbus6"
     fi
     KDED_SRV="org.kde.kded6"
-else
+elif command -v kwriteconfig5 &>/dev/null; then
     KWRITE_CMD="kwriteconfig5"
-    QDBUS_CMD="qdbus"
+    if command -v qdbus &>/dev/null; then
+        QDBUS_CMD="qdbus"
+    fi
     KDED_SRV="org.kde.kded5"
 fi
 
-echo "【dekisugi】使用 $KWRITE_CMD 进行配置..."
+if [ -n "$KWRITE_CMD" ]; then
+    echo "【dekisugi】使用 $KWRITE_CMD 进行配置..."
+fi
 
 if [ "$TUN_STATUS" = "true" ]; then
     echo "【dekisugi】检测到已开启 TUN 模式，正在以全局虚拟网卡模式启动..."
@@ -369,11 +376,13 @@ else
     # 考虑到 START_SH 以 exec "$BIN_PATH" 结尾，此处无法做后置检查。
     
     PROXY_PORT="__PROXY_PORT__"
-    $KWRITE_CMD --file kioslaverc --group "Proxy Settings" --key ProxyType 1
-    $KWRITE_CMD --file kioslaverc --group "Proxy Settings" --key httpProxy "http://127.0.0.1 $PROXY_PORT"
-    $KWRITE_CMD --file kioslaverc --group "Proxy Settings" --key httpsProxy "http://127.0.0.1 $PROXY_PORT"
-    $KWRITE_CMD --file kioslaverc --group "Proxy Settings" --key socksProxy "socks://127.0.0.1 $PROXY_PORT"
-    $KWRITE_CMD --file kioslaverc --group "Proxy Settings" --key NoProxyFor "__NO_PROXY_CSV__"
+    if [ -n "$KWRITE_CMD" ]; then
+        "$KWRITE_CMD" --file kioslaverc --group "Proxy Settings" --key ProxyType 1
+        "$KWRITE_CMD" --file kioslaverc --group "Proxy Settings" --key httpProxy "http://127.0.0.1 $PROXY_PORT"
+        "$KWRITE_CMD" --file kioslaverc --group "Proxy Settings" --key httpsProxy "http://127.0.0.1 $PROXY_PORT"
+        "$KWRITE_CMD" --file kioslaverc --group "Proxy Settings" --key socksProxy "socks://127.0.0.1 $PROXY_PORT"
+        "$KWRITE_CMD" --file kioslaverc --group "Proxy Settings" --key NoProxyFor "__NO_PROXY_CSV__"
+    fi
     
     # 同步设置 GNOME (gsettings) 代理，很多 Flatpak 浏览器如 Chrome/Firefox 在 Wayland/Bazzite 下强依赖这个
     if command -v gsettings &> /dev/null; then
@@ -388,7 +397,9 @@ else
     fi
     
     # 通知桌面网络组件立刻重载生效
-    $QDBUS_CMD $KDED_SRV /kded ${KDED_SRV}.loadModule proxy || $QDBUS_CMD $KDED_SRV /kded loadModule proxy
+    if [ -n "$QDBUS_CMD" ] && [ -n "$KDED_SRV" ]; then
+        "$QDBUS_CMD" "$KDED_SRV" /kded "${KDED_SRV}.loadModule" proxy 2>/dev/null || "$QDBUS_CMD" "$KDED_SRV" /kded loadModule proxy 2>/dev/null || true
+    fi
     for QDBUS_BIN in qdbus-qt6 qdbus6 qdbus; do
         if command -v "$QDBUS_BIN" &>/dev/null; then
             "$QDBUS_BIN" org.kde.klauncher6 /KIO/Scheduler org.kde.KIO.Scheduler.reparseConfiguration "" 2>/dev/null || \
@@ -414,10 +425,7 @@ else
         flatpak override --user --env=no_proxy="__NO_PROXY_CSV__" 2>/dev/null || true
     fi
 
-
-    # 注入 systemd 用户会话环境变量（使切回 GameMode 后的 Steam 与后续新应用生效）
-    echo "【dekisugi】注入 systemd 用户会话代理环境变量..."
-    systemctl --user set-environment http_proxy="http://127.0.0.1:$PROXY_PORT" https_proxy="http://127.0.0.1:$PROXY_PORT" all_proxy="socks5://127.0.0.1:$PROXY_PORT" HTTP_PROXY="http://127.0.0.1:$PROXY_PORT" HTTPS_PROXY="http://127.0.0.1:$PROXY_PORT" ALL_PROXY="socks5://127.0.0.1:$PROXY_PORT" no_proxy="__NO_PROXY_CSV__" NO_PROXY="__NO_PROXY_CSV__" 2>/dev/null || true
+    # 不注入 systemd --user 环境变量，避免 plasmashell/gnome-shell 永久继承旧端口导致停止后仍走代理
 fi
 
 echo "Mihomo 内核正在拉起 ($CONFIG_FILE)..."
@@ -496,13 +504,9 @@ if command -v flatpak &>/dev/null; then
     flatpak override --user --unset-env=http_proxy --unset-env=https_proxy --unset-env=all_proxy --unset-env=HTTP_PROXY --unset-env=HTTPS_PROXY --unset-env=ALL_PROXY --unset-env=no_proxy --unset-env=NO_PROXY 2>/dev/null || true
 fi
 
-# 6. systemd 用户会话环境变量清理 (彻底 unset，绝不使用 dbus-update-activation-environment --systemd 以免反向注入空值)
+# 6. systemd 用户会话环境变量清理 (彻底 unset，兼容清理旧版本可能注入的变量)
 echo "【dekisugi】彻底清理 systemd 用户会话代理环境变量..."
 systemctl --user unset-environment http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY no_proxy NO_PROXY 2>/dev/null || true
-
-# 7. 无论如何都重启网络栈，确保 DNS/网络彻底恢复直连
-echo "【dekisugi】重启网络栈以还原系统直连..."
-nmcli general reload 2>/dev/null || true
 
 echo "【dekisugi】服务已安全关闭，系统网络直连已彻底还原！"
 '''
