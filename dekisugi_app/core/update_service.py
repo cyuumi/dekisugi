@@ -55,8 +55,10 @@ class DownloadRoute:
 SLOW_SWITCH_WARMUP_SEC = 6.0
 SLOW_SWITCH_MIN_BYTES_PER_SEC = 81920.0  # 80 KB/s
 SLOW_SWITCH_SKIP_RATIO = 0.85
+MAX_RANGE_RESUMES = 4
 
 _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_CONTENT_RANGE_RE = re.compile(r"^bytes\s+(\d+)-(\d+)/(\d+|\*)$", re.IGNORECASE)
 _PANEL_NAME_RE = re.compile(r"(?:^|[-_.])(panel|lite|light)(?:[-_.]|$)", re.IGNORECASE)
 _COMPAT_NAME_RE = re.compile(r"(?:^|[-_.])(compatible|compat|no[-_]?avx\d*|goamd64[-_]?v1|v1(?!\.\d))(?:[-_.]|$)", re.IGNORECASE)
 _ARM64_NAME_RE = re.compile(r"(?:^|[-_.])(arm64|aarch64)(?:[-_.]|$)", re.IGNORECASE)
@@ -596,6 +598,8 @@ class UpdateService:
         os.makedirs(os.path.dirname(os.path.abspath(archive_path)), exist_ok=True)
         ctx = _make_tls12_context()
         last_ex = None
+        hash_mismatch = False
+        incomplete_download = False
 
         for idx, route in enumerate(routes):
             if cancel_event is not None and cancel_event.is_set():
@@ -606,61 +610,113 @@ class UpdateService:
                 if opener_factory is not None:
                     opener = opener_factory(route, ctx)
                 else:
-                    proxies = {} if (route.force_direct or not route.proxy_address) else {"http": route.proxy_address, "https": route.proxy_address}
+                    if route.force_direct:
+                        proxy_handler = urllib.request.ProxyHandler({})
+                    elif route.proxy_address:
+                        proxy_handler = urllib.request.ProxyHandler({"http": route.proxy_address, "https": route.proxy_address})
+                    else:
+                        proxy_handler = urllib.request.ProxyHandler()
                     opener = urllib.request.build_opener(
-                        urllib.request.ProxyHandler(proxies),
+                        proxy_handler,
                         urllib.request.HTTPSHandler(context=ctx),
                     )
-                req = urllib.request.Request(route.url, headers={"User-Agent": f"Dekisugi/{APP_VERSION}"})
                 sha256 = hashlib.sha256()
                 total_bytes = 0
                 read_bytes = 0
+                accept_ranges = ""
+                resume_attempts = 0
                 t_start = time.monotonic()
                 win_start = t_start
                 win_bytes = 0
                 last_ui = 0.0
 
-                with opener.open(req, timeout=20) as resp:
-                    try:
-                        total_bytes = int(resp.headers.get("Content-Length") or "0")
-                    except Exception:
-                        total_bytes = 0
-                    with open(archive_path, "wb") as wf:
-                        while True:
-                            if cancel_event is not None and cancel_event.is_set():
-                                raise RuntimeError("更新已取消 / Update canceled by user.")
-                            chunk = resp.read(65536)
-                            if not chunk:
+                while True:
+                    is_resume = read_bytes > 0
+                    hdrs = {"User-Agent": f"Dekisugi/{APP_VERSION}", "Accept-Encoding": "identity"}
+                    if is_resume:
+                        hdrs["Range"] = f"bytes={read_bytes}-"
+                    req = urllib.request.Request(route.url, headers=hdrs)
+                    chunk_got = 0
+
+                    with opener.open(req, timeout=20) as resp:
+                        if is_resume:
+                            status = getattr(resp, "status", 200)
+                            cr_raw = (resp.headers.get("Content-Range") or "").strip()
+                            crm = _CONTENT_RANGE_RE.match(cr_raw)
+                            if (
+                                status != 206
+                                or not crm
+                                or int(crm.group(1)) != read_bytes
+                                or (crm.group(3) != "*" and int(crm.group(3)) != total_bytes)
+                            ):
                                 break
-                            wf.write(chunk)
-                            sha256.update(chunk)
-                            n = len(chunk)
-                            read_bytes += n
-                            win_bytes += n
-                            now = time.monotonic()
-                            elapsed = now - t_start
-                            win_elapsed = now - win_start
-                            if win_elapsed >= 1.0:
-                                win_speed = win_bytes / win_elapsed
-                                if cls.should_trigger_slow_speed_switch(elapsed, win_speed, read_bytes, total_bytes, has_more):
-                                    switched_slow = True
-                                    last_ex = RuntimeError(f"Low download speed ({_format_speed(win_speed)}) on {route.label}")
+                        else:
+                            try:
+                                total_bytes = int(resp.headers.get("Content-Length") or "0")
+                            except Exception:
+                                total_bytes = 0
+                            accept_ranges = (resp.headers.get("Accept-Ranges") or "").strip().lower()
+
+                        mode = "ab" if is_resume else "wb"
+                        with open(archive_path, mode) as wf:
+                            while True:
+                                if cancel_event is not None and cancel_event.is_set():
+                                    raise RuntimeError("更新已取消 / Update canceled by user.")
+                                chunk = resp.read(65536)
+                                if not chunk:
                                     break
-                                if set_progress and (now - last_ui) >= 0.25:
-                                    pct = 5 + int((read_bytes / total_bytes) * 58) if total_bytes > 0 else 25
-                                    dl_txt = (
-                                        f"{read_bytes / (1024*1024):.1f} MB / {total_bytes / (1024*1024):.1f} MB"
-                                        if total_bytes > 0 else f"{read_bytes / (1024*1024):.1f} MB"
-                                    )
-                                    set_progress(pct, f"正在下载... / Downloading... ({_format_speed(win_speed)})", f"{route.label}\n{dl_txt}")
+                                wf.write(chunk)
+                                sha256.update(chunk)
+                                n = len(chunk)
+                                chunk_got += n
+                                read_bytes += n
+                                win_bytes += n
+                                now = time.monotonic()
+                                elapsed = now - t_start
+                                win_elapsed = now - win_start
+                                if win_elapsed >= 1.0:
+                                    win_speed = win_bytes / win_elapsed
+                                    if cls.should_trigger_slow_speed_switch(elapsed, win_speed, read_bytes, total_bytes, has_more):
+                                        switched_slow = True
+                                        last_ex = RuntimeError(f"Low download speed ({_format_speed(win_speed)}) on {route.label}")
+                                        break
+                                    if set_progress and (now - last_ui) >= 0.25:
+                                        pct = 5 + int((read_bytes / total_bytes) * 58) if total_bytes > 0 else 25
+                                        dl_txt = (
+                                            f"{read_bytes / (1024*1024):.1f} MB / {total_bytes / (1024*1024):.1f} MB"
+                                            if total_bytes > 0 else f"{read_bytes / (1024*1024):.1f} MB"
+                                        )
+                                        set_progress(pct, f"正在下载... / Downloading... ({_format_speed(win_speed)})", f"{route.label}\n{dl_txt}")
+                                        last_ui = now
+                                    win_start = now
+                                    win_bytes = 0
+                                elif set_progress and total_bytes > 0 and (now - last_ui) >= 0.25:
+                                    cur_speed = read_bytes / max(0.05, elapsed)
+                                    pct = 5 + int((read_bytes / total_bytes) * 58)
+                                    set_progress(pct, f"正在下载... / Downloading... ({_format_speed(cur_speed)})", f"{route.label}\n{read_bytes / (1024*1024):.1f} MB / {total_bytes / (1024*1024):.1f} MB")
                                     last_ui = now
-                                win_start = now
-                                win_bytes = 0
-                            elif set_progress and total_bytes > 0 and (now - last_ui) >= 0.25:
-                                cur_speed = read_bytes / max(0.05, elapsed)
-                                pct = 5 + int((read_bytes / total_bytes) * 58)
-                                set_progress(pct, f"正在下载... / Downloading... ({_format_speed(cur_speed)})", f"{route.label}\n{read_bytes / (1024*1024):.1f} MB / {total_bytes / (1024*1024):.1f} MB")
-                                last_ui = now
+
+                    if switched_slow:
+                        break
+                    if total_bytes <= 0 or read_bytes >= total_bytes:
+                        break
+                    if chunk_got <= 0 or accept_ranges == "none" or resume_attempts >= MAX_RANGE_RESUMES:
+                        break
+                    resume_attempts += 1
+                    log_app_error(
+                        "UpdateService._download_archive_with_routes.resume",
+                        RuntimeError(
+                            f"Premature EOF on {route.label} at {read_bytes}/{total_bytes} bytes; "
+                            f"resuming ({resume_attempts}/{MAX_RANGE_RESUMES})"
+                        ),
+                    )
+                    if set_progress:
+                        pct = 5 + int((read_bytes / total_bytes) * 58)
+                        set_progress(
+                            pct,
+                            "连接短暂中断，正在断点续传... / Resuming interrupted transfer...",
+                            f"{route.label}\n{read_bytes / (1024*1024):.1f} MB / {total_bytes / (1024*1024):.1f} MB ({resume_attempts}/{MAX_RANGE_RESUMES})",
+                        )
 
                 if switched_slow:
                     try:
@@ -671,29 +727,65 @@ class UpdateService:
                         set_progress(5, "线路较慢，正在切换备用通道... / Switching route...", str(last_ex))
                     continue
 
+                if total_bytes > 0 and read_bytes != total_bytes:
+                    try:
+                        if os.path.exists(archive_path):
+                            os.remove(archive_path)
+                    except Exception:
+                        pass
+                    incomplete_download = True
+                    log_app_error(
+                        "UpdateService._download_archive_with_routes",
+                        RuntimeError(f"Incomplete download on {route.label}: read {read_bytes}/{total_bytes} bytes"),
+                    )
+                    last_ex = RuntimeError(f"Incomplete download on {route.label}: {read_bytes}/{total_bytes} bytes")
+                    if has_more and set_progress:
+                        set_progress(5, "下载连接中断，正在切换备用通道... / Transfer interrupted, switching route...", str(last_ex))
+                    continue
+
                 actual_sha = sha256.hexdigest().lower()
                 if actual_sha != clean_sha:
                     try:
-                        os.remove(archive_path)
+                        if os.path.exists(archive_path):
+                            os.remove(archive_path)
                     except Exception:
                         pass
-                    raise RuntimeError(
-                        "安全校验失败：下载包 SHA-256 哈希值与官方发布不一致，已中止更新！\n"
-                        "Security Check Failed: SHA-256 hash mismatch! Update aborted."
+                    hash_mismatch = True
+                    log_app_error(
+                        "UpdateService._download_archive_with_routes",
+                        RuntimeError(
+                            f"SHA-256 mismatch on {route.label}: expected={clean_sha[:12]} "
+                            f"actual={actual_sha[:12]} bytes={read_bytes}/{total_bytes}"
+                        ),
                     )
+                    last_ex = RuntimeError(f"SHA-256 mismatch on {route.label}")
+                    if has_more and set_progress:
+                        set_progress(5, "完整性校验未通过，正在尝试备用通道... / Integrity check failed, trying next route...", str(last_ex))
+                    continue
                 return actual_sha, route.label
             except Exception as ex:
-                last_ex = ex
                 try:
                     if os.path.exists(archive_path):
                         os.remove(archive_path)
                 except Exception:
                     pass
                 msg = str(ex)
-                if "SHA-256" in msg or "取消" in msg or "canceled" in msg.lower():
+                if (cancel_event is not None and cancel_event.is_set()) or "取消" in msg or "canceled" in msg.lower():
                     raise
+                log_app_error(f"UpdateService._download_archive_with_routes({route.label})", ex)
+                last_ex = ex
                 if isinstance(ex, urllib.error.HTTPError) and ex.code in (403, 404) and not has_more:
                     raise
+        if hash_mismatch:
+            raise RuntimeError(
+                "安全校验失败：下载包 SHA-256 哈希值与官方发布不一致，已中止更新！\n"
+                "Security Check Failed: SHA-256 hash mismatch! Update aborted."
+            )
+        if incomplete_download:
+            raise RuntimeError(
+                "下载连接提前中断，未能获取完整更新包，请重试或切换代理节点。\n"
+                "Download connection closed early before completing transfer; please retry or switch proxy node."
+            )
         raise last_ex or RuntimeError("All download routes failed")
 
     @classmethod

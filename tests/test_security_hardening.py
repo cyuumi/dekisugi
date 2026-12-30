@@ -1179,6 +1179,141 @@ class TestSecurityHardening(unittest.TestCase):
         self.assertIn("last_toggle_sync_ts", dash_src.split("def _start_core_status_monitor", 1)[1].split("def _periodic_check_core_status", 1)[0])
         self.assertIn("gm_active=bool(real_tun and cap_ready)", dash_src)
 
+    def test_updater_range_resume_truncation_and_route_failover(self):
+        from dekisugi_app.core.update_service import DownloadRoute
+
+        payload = os.urandom(150000)
+        corrupt_payload = bytes([b ^ 0xFF for b in payload])
+        good_sha = _sha256_bytes(payload)
+        state = {"resumable_hits": 0, "range_headers": []}
+
+        class _RangeHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                rng = self.headers.get("Range")
+                if self.path == "/truncated-resumable":
+                    state["resumable_hits"] += 1
+                    if rng:
+                        state["range_headers"].append(rng)
+                        m = re.match(r"^bytes=(\d+)-$", rng.strip())
+                        start = int(m.group(1)) if m else 0
+                        tail = payload[start:]
+                        self.send_response(206)
+                        self.send_header("Content-Range", f"bytes {start}-{len(payload) - 1}/{len(payload)}")
+                        self.send_header("Content-Length", str(len(tail)))
+                        self.send_header("Accept-Ranges", "bytes")
+                        self.end_headers()
+                        self.wfile.write(tail)
+                    else:
+                        cut = int(len(payload) * 0.6)
+                        self.send_response(200)
+                        self.send_header("Content-Length", str(len(payload)))
+                        self.send_header("Accept-Ranges", "bytes")
+                        self.end_headers()
+                        self.wfile.write(payload[:cut])
+                elif self.path == "/truncated-no-range":
+                    cut = int(len(payload) * 0.5)
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.send_header("Accept-Ranges", "none")
+                    self.end_headers()
+                    self.wfile.write(payload[:cut])
+                elif self.path == "/corrupt":
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(corrupt_payload)))
+                    self.send_header("Accept-Ranges", "bytes")
+                    self.end_headers()
+                    self.wfile.write(corrupt_payload)
+                elif self.path == "/good":
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.send_header("Accept-Ranges", "bytes")
+                    self.end_headers()
+                    self.wfile.write(payload)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def log_message(self, *_a):
+                pass
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _RangeHandler)
+        port = srv.server_address[1]
+        base = f"http://127.0.0.1:{port}"
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            # 1) Truncated stream with Accept-Ranges: bytes resumes via HTTP 206
+            dl_1 = os.path.join(self.tmp, "resume.tar.gz")
+            r_resume = [DownloadRoute(url=f"{base}/truncated-resumable", label="r-resume", force_direct=True)]
+            got_sha, got_lbl = UpdateService._download_archive_with_routes(r_resume, dl_1, good_sha)
+            self.assertEqual(got_sha, good_sha)
+            self.assertEqual(got_lbl, "r-resume")
+            self.assertEqual(state["resumable_hits"], 2)
+            self.assertTrue(state["range_headers"])
+            with open(dl_1, "rb") as f:
+                self.assertEqual(f.read(), payload)
+
+            # 2) Truncated stream without range support fails as incomplete, NOT SHA-256 mismatch
+            dl_2 = os.path.join(self.tmp, "trunc.tar.gz")
+            r_trunc = [DownloadRoute(url=f"{base}/truncated-no-range", label="r-trunc", force_direct=True)]
+            with self.assertRaises(RuntimeError) as ctx_trunc:
+                UpdateService._download_archive_with_routes(r_trunc, dl_2, good_sha)
+            msg_trunc = str(ctx_trunc.exception)
+            self.assertIn("中断", msg_trunc)
+            self.assertIn("closed early", msg_trunc)
+            self.assertNotIn("SHA-256", msg_trunc)
+            self.assertFalse(os.path.exists(dl_2))
+
+            # 3) Failover from truncated route -> good route
+            dl_3 = os.path.join(self.tmp, "failover_trunc.tar.gz")
+            r_ft = [
+                DownloadRoute(url=f"{base}/truncated-no-range", label="r-bad-trunc", force_direct=True),
+                DownloadRoute(url=f"{base}/good", label="r-good-1", force_direct=True),
+            ]
+            got_sha, got_lbl = UpdateService._download_archive_with_routes(r_ft, dl_3, good_sha)
+            self.assertEqual((got_sha, got_lbl), (good_sha, "r-good-1"))
+            with open(dl_3, "rb") as f:
+                self.assertEqual(f.read(), payload)
+
+            # 4) Failover from corrupt full-length SHA-256 mismatch route -> good route
+            dl_4 = os.path.join(self.tmp, "failover_sha.tar.gz")
+            r_fs = [
+                DownloadRoute(url=f"{base}/corrupt", label="r-bad-sha", force_direct=True),
+                DownloadRoute(url=f"{base}/good", label="r-good-2", force_direct=True),
+            ]
+            got_sha, got_lbl = UpdateService._download_archive_with_routes(r_fs, dl_4, good_sha)
+            self.assertEqual((got_sha, got_lbl), (good_sha, "r-good-2"))
+            with open(dl_4, "rb") as f:
+                self.assertEqual(f.read(), payload)
+
+            # 5) All routes corrupt raises SHA-256 error and cleans up file
+            dl_5 = os.path.join(self.tmp, "all_corrupt.tar.gz")
+            r_cc = [
+                DownloadRoute(url=f"{base}/corrupt", label="r-c1", force_direct=True),
+                DownloadRoute(url=f"{base}/corrupt", label="r-c2", force_direct=True),
+            ]
+            with self.assertRaises(RuntimeError) as ctx_sha:
+                UpdateService._download_archive_with_routes(r_cc, dl_5, good_sha)
+            self.assertIn("SHA-256", str(ctx_sha.exception))
+            self.assertFalse(os.path.exists(dl_5))
+
+            # 6) ProxyHandler uses system proxy (no args) for force_direct=False without proxy_address, and {} for force_direct=True
+            dl_6 = os.path.join(self.tmp, "proxy_check.tar.gz")
+            fake_opener = mock.MagicMock()
+            fake_opener.open.side_effect = OSError("stop after handler check")
+            routes_ph = [
+                DownloadRoute(url="https://example.invalid/a.tar.gz", label="sys-proxy", proxy_address="", force_direct=False),
+                DownloadRoute(url="https://example.invalid/b.tar.gz", label="direct", proxy_address="", force_direct=True),
+            ]
+            with mock.patch("urllib.request.ProxyHandler") as mock_ph, \
+                 mock.patch("urllib.request.build_opener", return_value=fake_opener):
+                with self.assertRaises(OSError):
+                    UpdateService._download_archive_with_routes(routes_ph, dl_6, good_sha)
+            self.assertEqual(mock_ph.call_args_list, [mock.call(), mock.call({})])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()
