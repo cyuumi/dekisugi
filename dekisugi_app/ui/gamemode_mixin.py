@@ -50,11 +50,18 @@ class GameModeMixin:
                 modes_file = os.path.join(p, 'modes')
                 edid_file = os.path.join(p, 'edid')
 
-                status = open(st_file).read().strip() if os.path.exists(st_file) else ''
-                enabled = open(en_file).read().strip() if os.path.exists(en_file) else ''
+                status = ''
+                if os.path.exists(st_file):
+                    with open(st_file, "r", encoding="utf-8") as sf:
+                        status = sf.read().strip()
+                enabled = ''
+                if os.path.exists(en_file):
+                    with open(en_file, "r", encoding="utf-8") as ef_in:
+                        enabled = ef_in.read().strip()
                 mode = ''
                 if os.path.exists(modes_file):
-                    lines = open(modes_file).read().splitlines()
+                    with open(modes_file, "r", encoding="utf-8") as mf:
+                        lines = mf.read().splitlines()
                     if lines:
                         mode = lines[0]
                 edid_len = 0

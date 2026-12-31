@@ -29,7 +29,7 @@ def _configure_glibc_allocator():
         pass
 
 
-APP_VERSION = "v1.0.2"
+APP_VERSION = "v1.0.1"
 
 
 def detect_distro_install_cmd(os_release_text=None):

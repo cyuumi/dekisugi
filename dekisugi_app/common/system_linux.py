@@ -468,7 +468,8 @@ def detect_linux_tun_conflicts():
         try:
             for name in os.listdir("/sys/class/net"):
                 try:
-                    st = open(f"/sys/class/net/{name}/operstate", "r").read().strip().lower()
+                    with open(f"/sys/class/net/{name}/operstate", "r", encoding="utf-8") as sf:
+                        st = sf.read().strip().lower()
                     if st in ("up", "unknown"):
                         up_ifaces.append(name)
                 except Exception:

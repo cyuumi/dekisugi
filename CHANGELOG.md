@@ -7,11 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.0.2] - 2026-12-31
-
 ### Added / 新增
-- **Ubuntu 22.04 LTS `.pkla` 兼容 & 精简桌面依赖预检**：按 `pkaction --version` 自动识别老版 Polkit（`< 0.106`），同步写入并可一键撤销 `.pkla` 授权规则；启动 GUI 前检测 GTK3 与 `gi.require_foreign("cairo")`，缺包时给出对应发行版的一行安装命令（[`README.md`](README.md) 同步补充 Ubuntu / Debian 指引）。
-  - **Ubuntu 22.04 `.pkla` support & GUI dependency preflight**: Added version-aware Polkit `< 0.106` `.pkla` rule generation and cleanup alongside `.rules`, plus pre-launch GTK3 / `gi-cairo` detection with distro-specific install hints in dialogs, stderr, and [`README.md`](README.md).
+- **Ubuntu 22.04 LTS `.pkla` 兼容 & 精简桌面依赖预检**：按 `pkaction --version` 自动识别老版 Polkit（`< 0.106`），同步写入并可一键撤销 `.pkla` 授权规则；启动 GUI 前检测 GTK3（显式钉住 `Gdk 3.0`）与 `gi.require_foreign("cairo")`，缺包时给出对应发行版的一行安装命令（[`README.md`](README.md) 同步补充 Ubuntu / Debian 指引）。
+  - **Ubuntu 22.04 `.pkla` support & GUI dependency preflight**: Added version-aware Polkit `< 0.106` `.pkla` rule generation and cleanup alongside `.rules`, plus pre-launch GTK3 (`Gdk 3.0` pinned) / `gi-cairo` detection with distro-specific install hints in dialogs, stderr, and [`README.md`](README.md).
 - **蓝牙手柄热插拔与断连自动重连**：重写 `GamepadController` 轮询为 `select` + 断连复位重连循环，支持进入游戏模式后再连接手柄、蓝牙断连自动清理长按定时器并在重连后恢复操控。
   - **Bluetooth gamepad hotplug & auto-reconnect**: Switched `GamepadController` to interruptible `select` polling with automatic rescan, axis/hold-timer reset on disconnect, and clean `stop()` shutdown.
 
@@ -25,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **UI & toggle reliability fixes**: Cleared stuck GTK3 `PRELIGHT`/icon state on titlebar buttons across hide/map; locked `_busy` flags and deferred modal prompts via `GLib.idle_add` while keeping `set_active()`/`set_state()` synchronized; rebuilt `config/runtime.yaml` when toggling TUN; extracted `ensure_user_systemd_units()` with 15s autostart timeout/retry and proper error logging; added missing `@staticmethod` to `NodesViewMixin._format_delay_text`.
 
 ### Security & Reliability / 安全与稳定性加固
+- **修复 `GLib.idle_add` 弹窗死循环、`pkcheck`/`nmcli` 超时与环境清理及 AST 静态门禁**：为全部 5 处 `GLib.idle_add` 错误/警告弹窗补齐 `and False` 防止返回 `"ok"` 触发无限重弹；将 `_is_nm_ready()` 切至带 2 秒超时的 `_pkcheck_allows_action()`，4 处 `nmcli` 改走 `resolve_system_tool` 与干净环境；清理全部 7 处未用 `with` 的 `open()`；新增 AST 静态门禁测试校验方法签名、`GLib` 返回值、`open()`、UI `subprocess` 超时、Python 3.10 语法与 `DekisugiWindow` MRO 参数个数。
+  - **Fix `GLib.idle_add` dialog loops, `pkcheck`/`nmcli` hygiene, file handles & AST gates**: Added `and False` to all 5 `GLib.idle_add` modal calls so truthy `"ok"` never re-triggers loops; switched `_is_nm_ready()` to timed `_pkcheck_allows_action()` and all 4 `nmcli` calls to `resolve_system_tool` with clean env; wrapped 7 unmanaged `open()` calls in `with`; added permanent AST static regression gates covering signatures, `GLib` return values, `open()`, UI `subprocess` timeouts, Python 3.10 syntax, and `DekisugiWindow` MRO arity.
 - **提权逻辑单一事实源（`--auth-tun`）**：删除 `START_SH` 中重复手写的 `helper.sh` 与 Polkit action 列表，统一委托无头 CLI `python3 dekisugi.py --auth-tun` 调用 `system_linux.py` 生成器。
   - **Single source of truth for TUN authorization (`--auth-tun`)**: Replaced duplicated inline polkit/helper bash in `START_SH` with headless `--auth-tun` calling `authorize_tun_permissions()` directly.
 - **LAN 扫码配置页洗掉 URL `?t=` 与会话 TTL**：首次扫码 `GET /?t=...` 种下 `HttpOnly; SameSite=Strict` Cookie 后立刻 `303` 重定向到 `/`，表单 `action="/"` 与返回链接 `href="/"` 不再携带 query token，并增加 30 分钟会话 TTL 过期校验。

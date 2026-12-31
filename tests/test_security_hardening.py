@@ -1473,6 +1473,141 @@ class TestSecurityHardening(unittest.TestCase):
         self.assertGreaterEqual(hits["n"], 3)
         self.assertEqual(events, ["confirm"])
 
+    def test_static_ast_gates_methods_glib_open_subprocess_and_py310(self):
+        import ast
+        import inspect
+
+        py_files = [os.path.join(REPO_ROOT, "dekisugi.py")]
+        pkg_root = os.path.join(REPO_ROOT, "dekisugi_app")
+        for cur, dirs, files in os.walk(pkg_root):
+            dirs[:] = [d for d in dirs if d != "__pycache__"]
+            for fn in sorted(files):
+                if fn.endswith(".py"):
+                    py_files.append(os.path.join(cur, fn))
+
+        bad_methods = []
+        bad_glib = []
+        bad_opens = []
+        bad_subproc = []
+        bad_py310 = []
+        truthy_callees = {"show_error", "show_warning", "show_info", "show_ok_cancel", "show_password_required_dialog"}
+
+        for path in py_files:
+            rel = os.path.relpath(path, REPO_ROOT)
+            with open(path, "r", encoding="utf-8") as f:
+                src = f.read()
+            try:
+                tree = ast.parse(src, filename=rel, feature_version=(3, 10))
+            except SyntaxError as ex:
+                bad_py310.append(f"{rel}:{ex.lineno}: {ex.msg}")
+                continue
+
+            parent = {}
+            for p in ast.walk(tree):
+                for ch in ast.iter_child_nodes(p):
+                    parent[ch] = p
+
+            for node in ast.walk(tree):
+                # 1) Every class method must declare self/cls or @staticmethod/@classmethod
+                if isinstance(node, ast.ClassDef):
+                    for item in node.body:
+                        if isinstance(item, ast.FunctionDef):
+                            decs = [ast.unparse(d) for d in item.decorator_list]
+                            is_static = any("staticmethod" in d for d in decs)
+                            is_cls = any("classmethod" in d for d in decs)
+                            args = [a.arg for a in item.args.args]
+                            if not is_static:
+                                if not args:
+                                    bad_methods.append(f"{rel}:{item.lineno} {node.name}.{item.name}()")
+                                elif is_cls and args[0] != "cls":
+                                    bad_methods.append(f"{rel}:{item.lineno} {node.name}.{item.name}({args[0]})")
+                                elif not is_cls and args[0] not in ("self", "cls"):
+                                    bad_methods.append(f"{rel}:{item.lineno} {node.name}.{item.name}({args[0]})")
+
+                if isinstance(node, ast.Call):
+                    fn = ast.unparse(node.func)
+                    # 2) GLib.idle_add / timeout_add lambdas calling truthy dialog helpers must append `and False`
+                    if fn in ("GLib.idle_add", "GLib.timeout_add") and node.args and isinstance(node.args[0], ast.Lambda):
+                        body = node.args[0].body
+                        body_src = ast.unparse(body)
+                        has_guard = isinstance(body, ast.BoolOp) and isinstance(body.op, ast.And) and isinstance(body.values[-1], ast.Constant) and body.values[-1].value is False
+                        if not has_guard:
+                            for sub in ast.walk(body):
+                                if isinstance(sub, ast.Call):
+                                    cname = sub.func.attr if isinstance(sub.func, ast.Attribute) else (sub.func.id if isinstance(sub.func, ast.Name) else "")
+                                    if cname in truthy_callees:
+                                        bad_glib.append(f"{rel}:{node.lineno}: {body_src[:100]}")
+                                        break
+                    # 3) Every open() must be managed inside a `with` statement
+                    if isinstance(node.func, ast.Name) and node.func.id == "open":
+                        if not isinstance(parent.get(node), ast.withitem):
+                            bad_opens.append(f"{rel}:{node.lineno}: {ast.unparse(node)[:80]}")
+                    # 4) UI subprocess.run/check_output/check_call must specify timeout=
+                    if rel.startswith(os.path.join("dekisugi_app", "ui") + os.sep) and fn in ("subprocess.run", "subprocess.check_output", "subprocess.check_call"):
+                        if "timeout" not in {k.arg for k in node.keywords}:
+                            bad_subproc.append(f"{rel}:{node.lineno}: {fn}")
+
+        self.assertEqual(bad_py310, [], f"Python 3.10 syntax errors: {bad_py310}")
+        self.assertEqual(bad_methods, [], f"Methods missing self/cls/@staticmethod: {bad_methods}")
+        self.assertEqual(bad_glib, [], f"GLib callbacks missing 'and False': {bad_glib}")
+        self.assertEqual(bad_opens, [], f"Unmanaged open() calls: {bad_opens}")
+        self.assertEqual(bad_subproc, [], f"UI subprocess calls missing timeout=: {bad_subproc}")
+
+        # 6) Check DekisugiWindow MRO method existence & call arity when GTK3 is available
+        gui_ok, _ = constants.check_gui_dependencies()
+        if gui_ok:
+            from dekisugi_app.ui.window import DekisugiWindow
+
+            mixin_files = [
+                "dekisugi_app/ui/window.py",
+                "dekisugi_app/ui/dashboard_mixin.py",
+                "dekisugi_app/ui/nodes_mixin.py",
+                "dekisugi_app/ui/advanced_mixin.py",
+                "dekisugi_app/ui/gamemode_mixin.py",
+            ]
+            assigned_attrs = set()
+            parsed_mixins = []
+            for rel in mixin_files:
+                with open(os.path.join(REPO_ROOT, rel), "r", encoding="utf-8") as f:
+                    tree = ast.parse(f.read(), filename=rel)
+                parsed_mixins.append((rel, tree))
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.Assign):
+                        for tgt in node.targets:
+                            if isinstance(tgt, ast.Attribute) and isinstance(tgt.value, ast.Name) and tgt.value.id == "self":
+                                assigned_attrs.add(tgt.attr)
+
+            missing_mro = []
+            bad_arity = []
+            for rel, tree in parsed_mixins:
+                top_classes = [n for n in tree.body if isinstance(n, ast.ClassDef) and (n.name.endswith("Mixin") or n.name == "DekisugiWindow")]
+                for cls_node in top_classes:
+                    for node in ast.walk(cls_node):
+                        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                            if isinstance(node.func.value, ast.Name) and node.func.value.id == "self":
+                                mname = node.func.attr
+                                if not hasattr(DekisugiWindow, mname):
+                                    if mname not in assigned_attrs:
+                                        missing_mro.append(f"{rel}:{node.lineno}: self.{mname}()")
+                                else:
+                                    raw_attr = inspect.getattr_static(DekisugiWindow, mname, None)
+                                    if raw_attr is not None and not isinstance(raw_attr, property):
+                                        func = raw_attr.__func__ if isinstance(raw_attr, (staticmethod, classmethod)) else raw_attr
+                                        if inspect.isfunction(func):
+                                            has_star = any(isinstance(a, ast.Starred) for a in node.args)
+                                            has_kwstar = any(k.arg is None for k in node.keywords)
+                                            if not has_star and not has_kwstar:
+                                                pos = [object()] * len(node.args)
+                                                if not isinstance(raw_attr, staticmethod):
+                                                    pos = [object()] + pos
+                                                kw = {k.arg: object() for k in node.keywords}
+                                                try:
+                                                    inspect.signature(func).bind(*pos, **kw)
+                                                except TypeError as te:
+                                                    bad_arity.append(f"{rel}:{node.lineno}: self.{mname} -> {te}")
+            self.assertEqual(missing_mro, [], f"Missing DekisugiWindow MRO methods: {missing_mro}")
+            self.assertEqual(bad_arity, [], f"DekisugiWindow call arity mismatches: {bad_arity}")
+
 
 if __name__ == "__main__":
     unittest.main()

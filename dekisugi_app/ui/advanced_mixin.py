@@ -480,6 +480,8 @@ class AdvancedViewMixin:
                 enabled = is_override_part_enabled(part, base_dir) if has_override_part(part, base_dir) else False
                 box_ctx = meta["box"].get_style_context()
                 meta["switch"].set_active(bool(enabled))
+                if hasattr(meta["switch"], "set_state"):
+                    meta["switch"].set_state(bool(enabled))
                 if is_native:
                     meta["box"].set_sensitive(False)
                     box_ctx.add_class("override-block-chip-disabled")
@@ -686,8 +688,10 @@ class AdvancedViewMixin:
         if want_enable and not has_override_part(part, base_dir):
             self._adv_syncing_switches = True
             sw.set_active(False)
+            if hasattr(sw, "set_state"):
+                sw.set_state(False)
             self._adv_syncing_switches = False
-            self._adv_on_open_block_editor(part)
+            GLib.idle_add(lambda p=part: (self._adv_on_open_block_editor(p) and False))
             return
 
         self._adv_set_busy(True)

@@ -32,6 +32,7 @@ from dekisugi_app.common.system_linux import (
     _flush_linux_dns_caches,
     _is_proc_alive_and_not_zombie,
     _list_mihomo_pids,
+    _pkcheck_allows_action,
     apply_system_proxy_port,
     authorize_portal_permissions,
     authorize_tun_permissions,
@@ -886,16 +887,9 @@ class DashboardMixin:
 
 
     def _is_nm_ready(self):
-        import os, subprocess
         target = "/etc/NetworkManager/conf.d/99-dekisugi-connectivity.conf"
         has_file = os.path.exists(target) and os.access(target, os.W_OK)
-        has_polkit = False
-        try:
-            subprocess.run(["pkcheck", "--action-id", "org.freedesktop.NetworkManager.reload", "--process", str(os.getpid())], 
-                           check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            has_polkit = True
-        except Exception:
-            pass
+        has_polkit = _pkcheck_allows_action("org.freedesktop.NetworkManager.reload")
         return has_file and has_polkit
 
 
@@ -1765,7 +1759,7 @@ class DashboardMixin:
                         GLib.idle_add(lambda fc=fail_code: self._toast(f"❌ TUN failed ({fc}), reverted"))
                         if fail_code in ("missing_capability", "no_tun_device"):
                             GLib.idle_add(
-                                lambda m=fail_msg: CenterMsgBox.show_error(self, m, title="TUN 启用失败 / TUN Enable Failed")
+                                lambda m=fail_msg: CenterMsgBox.show_error(self, m, title="TUN 启用失败 / TUN Enable Failed") and False
                             )
                     else:
                         GLib.idle_add(lambda: self._toast("❌ Failed to switch TUN mode, reverted"))
@@ -2461,7 +2455,7 @@ class DashboardMixin:
         ok_ov, eff_path, ov_err = ensure_runtime_config_for_base(config_path, self.base_dir)
         if not ok_ov:
             GLib.idle_add(lambda: self._toast("❌ Override assembly error"))
-            GLib.idle_add(lambda full_err=ov_err: CenterMsgBox.show_error(self, full_err, title="覆写组装失败 / Override Error"))
+            GLib.idle_add(lambda full_err=ov_err: CenterMsgBox.show_error(self, full_err, title="覆写组装失败 / Override Error") and False)
             return False
         ok, err = test_yaml_config_with_core(self.base_dir, eff_path, timeout_sec=12)
         if not ok:
@@ -2469,7 +2463,7 @@ class DashboardMixin:
             if len(first_line) > 75:
                 first_line = first_line[:72] + "..."
             GLib.idle_add(lambda fl=first_line: self._toast(f"❌ Config Error: {fl}"))
-            GLib.idle_add(lambda full_err=err: CenterMsgBox.show_error(self, full_err, title="配置校验失败 / Config Error"))
+            GLib.idle_add(lambda full_err=err: CenterMsgBox.show_error(self, full_err, title="配置校验失败 / Config Error") and False)
         return ok
 
 
@@ -2626,7 +2620,7 @@ class DashboardMixin:
                                 "未能确认代理核心进程已完全退出，已保留当前系统代理状态，请查看日志排查。\n\n"
                                 "Failed to confirm the proxy core stopped cleanly. System proxy state was preserved; check logs for details.",
                                 title="停止失败 / Stop Failed",
-                            )
+                            ) and False
                         )
             finally:
                 self._user_stopping_or_restarting = False
@@ -2939,11 +2933,11 @@ class DashboardMixin:
                 "Portal Bypass requires a one-time administrator authorization in Desktop Mode.\n"
                 "Please switch to Desktop Mode to authorize once first; System Proxy mode still works normally.",
                 title="需要桌面模式授权 / Desktop Authorization Required",
-            ))
+            ) and False)
             return False
 
         if not check_user_password_set():
-            GLib.idle_add(lambda: show_password_required_dialog(self, "禁用门户检测", "Portal Bypass"))
+            GLib.idle_add(lambda: show_password_required_dialog(self, "禁用门户检测", "Portal Bypass") and False)
             return False
 
         GLib.idle_add(lambda: self._toast("⏳ Requesting one-time Portal Bypass authorization..."))
@@ -3081,7 +3075,7 @@ class DashboardMixin:
                         try:
                             with open(target, "w", encoding="utf-8") as f:
                                 f.write("[connectivity]\nuri=\ninterval=0\n")
-                            subprocess.run(["nmcli", "general", "reload"], check=True, timeout=8, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                            subprocess.run([resolve_system_tool("nmcli") or "nmcli", "general", "reload"], check=True, timeout=8, env=_clean_subprocess_env(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                             GLib.idle_add(lambda: (self._toast("✅ Network check disabled (fixed)") or False))
                             GLib.idle_add(lambda: (self._safe_sync_portal_switches(True) or False))
                         except Exception as e:
@@ -3097,7 +3091,7 @@ class DashboardMixin:
                         try:
                             with open(target, "w", encoding="utf-8") as f:
                                 f.write("\n")
-                            subprocess.run(["nmcli", "general", "reload"], check=True, timeout=8, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                            subprocess.run([resolve_system_tool("nmcli") or "nmcli", "general", "reload"], check=True, timeout=8, env=_clean_subprocess_env(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                             GLib.idle_add(lambda: (self._toast("✅ Default network check restored") or False))
                             GLib.idle_add(lambda: (self._safe_sync_portal_switches(False) or False))
                         except Exception as e:
@@ -3202,7 +3196,7 @@ NotShowIn=gamescope;SteamOS;
             try:
                 with open(target, "w") as f:
                     f.write("[connectivity]\nuri=\ninterval=0\n")
-                subprocess.run(["nmcli", "general", "reload"], check=True, timeout=8, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                subprocess.run([resolve_system_tool("nmcli") or "nmcli", "general", "reload"], check=True, timeout=8, env=_clean_subprocess_env(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 GLib.idle_add(lambda: self._toast("✅ Network check fixed"))
                 GLib.idle_add(lambda: self._safe_sync_portal_switches(True))
             except Exception as e:
@@ -3221,7 +3215,7 @@ NotShowIn=gamescope;SteamOS;
             try:
                 with open(target, "w") as f:
                     f.write("\n")  # 清空文件即可恢复默认的 20-connectivity.conf 配置
-                subprocess.run(["nmcli", "general", "reload"], check=True, timeout=8, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                subprocess.run([resolve_system_tool("nmcli") or "nmcli", "general", "reload"], check=True, timeout=8, env=_clean_subprocess_env(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 GLib.idle_add(lambda: self._toast("✅ Default network check restored"))
                 GLib.idle_add(lambda: self._safe_sync_portal_switches(False))
             except Exception as e:

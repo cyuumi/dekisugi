@@ -387,7 +387,11 @@ def _apply_or_restart_core(base_dir, base_path, has_eff, runtime_path, controlle
 
         if mixed_port_changed:
             try:
-                eff_raw = open(reload_target, "r", encoding="utf-8").read() if os.path.exists(reload_target) else ""
+                if os.path.exists(reload_target):
+                    with open(reload_target, "r", encoding="utf-8") as rf:
+                        eff_raw = rf.read()
+                else:
+                    eff_raw = ""
                 tun_on = is_tun_enabled_in_yaml(eff_raw, default=False)
                 if not tun_on:
                     live_tun = _query_live_tun_state(
@@ -469,7 +473,11 @@ def persist_parts_and_apply(part_names, new_contents, base_dir=BASE_DIR, skip_li
                 base_path = cfg_fallback
 
             old_eff_path = get_effective_readable_config_path(base_dir)
-            old_eff_raw = open(old_eff_path, "r", encoding="utf-8").read() if os.path.exists(old_eff_path) else ""
+            if os.path.exists(old_eff_path):
+                with open(old_eff_path, "r", encoding="utf-8") as rf:
+                    old_eff_raw = rf.read()
+            else:
+                old_eff_raw = ""
             old_ctrl = extract_external_controller_from_yaml(old_eff_raw) or "127.0.0.1:9090"
             old_secret = extract_secret_from_yaml(old_eff_raw)
             old_mixed = _extract_top_level_int_scalar(old_eff_raw, "mixed-port")
@@ -494,7 +502,8 @@ def persist_parts_and_apply(part_names, new_contents, base_dir=BASE_DIR, skip_li
                         return False, f"内核校验未通过，未保存修改：\nCore validation failed (changes not saved):\n\n{test_err}", False
                     new_eff_raw = merged_yaml
                 else:
-                    new_eff_raw = open(base_path, "r", encoding="utf-8").read()
+                    with open(base_path, "r", encoding="utf-8") as rf:
+                        new_eff_raw = rf.read()
 
             new_ctrl = (extract_external_controller_from_yaml(new_eff_raw) if new_eff_raw else old_ctrl) or "127.0.0.1:9090"
             new_secret = extract_secret_from_yaml(new_eff_raw) if new_eff_raw else old_secret
