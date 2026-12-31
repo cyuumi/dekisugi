@@ -1350,6 +1350,30 @@ class TestSecurityHardening(unittest.TestCase):
         with open(os.path.join(REPO_ROOT, "dekisugi.py"), "r", encoding="utf-8") as f:
             entry_src = f.read()
         self.assertLess(entry_src.index("_run_headless_cli(_argv)"), entry_src.index("check_gui_dependencies()"))
+        with open(os.path.join(REPO_ROOT, "dekisugi_app", "common", "constants.py"), "r", encoding="utf-8") as f:
+            const_src = f.read()
+        self.assertIn('gi.require_version("Gtk", "3.0")', const_src)
+        self.assertIn('gi.require_version("Gdk", "3.0")', const_src)
+        detect_gui = (
+            "try:\n"
+            "    import gi\n"
+            "    gi.require_version('Gtk', '3.0')\n"
+            "    gi.require_version('Gdk', '3.0')\n"
+            "    import cairo\n"
+            "    gi.require_foreign('cairo')\n"
+            "except Exception:\n"
+            "    raise SystemExit(10)\n"
+        )
+        has_gui = subprocess.run([sys.executable, "-c", detect_gui], cwd=REPO_ROOT, capture_output=True, text=True, timeout=15).returncode == 0
+        if has_gui:
+            res_gui = subprocess.run(
+                [sys.executable, "-c", "from dekisugi_app.common.constants import check_gui_dependencies; ok, m = check_gui_dependencies(); assert ok and not m, (ok, m)"],
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(res_gui.returncode, 0, f"stderr={res_gui.stderr}\nstdout={res_gui.stdout}")
 
         # 3) Supply-chain Fail-Closed & pinned Mihomo v1.19.34 hashes
         pkg_path = os.path.join(REPO_ROOT, ".github", "scripts", "package_release.py")

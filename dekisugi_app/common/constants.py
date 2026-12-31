@@ -59,7 +59,8 @@ def check_gui_dependencies():
         return False, ["gi (PyGObject)", "gtk3 (gir1.2-gtk-3.0)", "gi-cairo (python3-gi-cairo)"]
     try:
         gi.require_version("Gtk", "3.0")
-        from gi.repository import GLib, Gdk, Gtk  # noqa: F401
+        gi.require_version("Gdk", "3.0")
+        from gi.repository import Gtk, Gdk, GLib  # noqa: F401
     except Exception:
         missing.append("gtk3 (gir1.2-gtk-3.0)")
     try:
