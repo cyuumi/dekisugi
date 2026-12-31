@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-31
+
 ### Added / 新增
 - **Ubuntu 22.04 LTS `.pkla` 兼容 & 精简桌面依赖预检**：按 `pkaction --version` 自动识别老版 Polkit（`< 0.106`），同步写入并可一键撤销 `.pkla` 授权规则；启动 GUI 前检测 GTK3（显式钉住 `Gdk 3.0`）与 `gi.require_foreign("cairo")`，缺包时给出对应发行版的一行安装命令（[`README.md`](README.md) 同步补充 Ubuntu / Debian 指引）。
   - **Ubuntu 22.04 `.pkla` support & GUI dependency preflight**: Added version-aware Polkit `< 0.106` `.pkla` rule generation and cleanup alongside `.rules`, plus pre-launch GTK3 (`Gdk 3.0` pinned) / `gi-cairo` detection with distro-specific install hints in dialogs, stderr, and [`README.md`](README.md).
