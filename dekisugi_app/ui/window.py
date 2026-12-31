@@ -22,6 +22,7 @@ from dekisugi_app.common.constants import (
 from dekisugi_app.common.system_linux import (
     clear_system_proxy_completely,
     ensure_mihomo_executable,
+    ensure_user_systemd_units,
     handle_restart_wait_arg,
     kill_old_gui,
     run_user_systemctl,
@@ -53,7 +54,7 @@ from dekisugi_app.core.yaml_config import ensure_config_yaml_exists, get_active_
 from dekisugi_app.steam.gamepad import GamepadController
 from dekisugi_app.ui.advanced_mixin import AdvancedViewMixin
 from dekisugi_app.ui.dashboard_mixin import DashboardMixin
-from dekisugi_app.ui.dialogs import CenterMsgBox, ExitConfirmDialog, build_dekisugi_titlebar
+from dekisugi_app.ui.dialogs import CenterMsgBox, ExitConfirmDialog, build_dekisugi_titlebar, reset_titlebar_button_states
 from dekisugi_app.ui.gamemode_mixin import GameModeMixin
 from dekisugi_app.ui.gtk_compat import (
     GLib,
@@ -530,6 +531,8 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
 
     def _on_win_map_event(self, *_args):
         self._win_is_visible = True
+        reset_titlebar_button_states(self)
+        GLib.idle_add(lambda: (reset_titlebar_button_states(self) or False))
         self._wake_core_monitor()
         def _bg_metrics():
             try:
@@ -691,6 +694,7 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
             self._on_quit_app()
             return True
         self._win_is_visible = False
+        reset_titlebar_button_states(self)
         widget.hide()
         trim_memory()
         self._schedule_hide_release()
@@ -728,6 +732,9 @@ class DekisugiWindow(Gtk.ApplicationWindow, DashboardMixin, NodesViewMixin, Adva
             clear_system_proxy_completely()
         self._cleanup_dbus_monitors()
         self._stop_web_server()
+        gp = getattr(self, "gamepad", None)
+        if gp is not None and hasattr(gp, "stop"):
+            gp.stop()
         self._core_monitor_active = False
         self._user_stopping_or_restarting = True
         self._wake_core_monitor()
@@ -1250,47 +1257,7 @@ def main():
         
     kill_old_gui()
 
-    systemd_dir = os.path.expanduser("~/.config/systemd/user")
-    os.makedirs(systemd_dir, exist_ok=True)
-    service_file = os.path.join(systemd_dir, "dekisugi-core.service")
-    service_content = f"""[Unit]
-Description=Dekisugi Proxy Core
-After=network.target
-Before=graphical-session-pre.target gamescope-session.target
-OnFailure=dekisugi-core-cleanup.service
-
-[Service]
-Type=notify
-NotifyAccess=all
-TimeoutStartSec=15
-Environment=MALLOC_ARENA_MAX=2
-ExecStart={sys.executable} {MAIN_SCRIPT} --start-foreground
-ExecStop={sys.executable} {MAIN_SCRIPT} --stop
-Restart=on-failure
-RestartSec=3
-
-[Install]
-WantedBy=default.target
-"""
-    cleanup_service_file = os.path.join(systemd_dir, "dekisugi-core-cleanup.service")
-    cleanup_service_content = f"""[Unit]
-Description=Dekisugi Proxy Failure Cleanup
-
-[Service]
-Type=oneshot
-ExecStart={sys.executable} {MAIN_SCRIPT} --cleanup-proxy
-"""
-    units_changed = False
-    for unit_path, unit_body in (
-        (service_file, service_content),
-        (cleanup_service_file, cleanup_service_content),
-    ):
-        if not os.path.exists(unit_path) or open(unit_path, "r", encoding="utf-8").read() != unit_body:
-            with open(unit_path, "w", encoding="utf-8", newline="\n") as f:
-                f.write(unit_body)
-            units_changed = True
-    if units_changed:
-        run_user_systemctl(["daemon-reload"])
+    ensure_user_systemd_units(main_script=MAIN_SCRIPT, python_exe=sys.executable)
 
     is_game_mode = is_game_mode_active()
 

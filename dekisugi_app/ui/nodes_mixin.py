@@ -452,6 +452,7 @@ class NodesViewMixin:
         return False
 
 
+    @staticmethod
     def _format_delay_text(delay_val):
         try:
             d = int(delay_val) if delay_val is not None else 0

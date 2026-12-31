@@ -40,6 +40,7 @@ from dekisugi_app.common.system_linux import (
     detect_linux_tun_conflicts,
     diagnose_tun_environment,
     ensure_mihomo_executable,
+    ensure_user_systemd_units,
     resolve_system_tool,
     run_user_systemctl,
     sync_desktop_and_menu_shortcuts,
@@ -1849,12 +1850,21 @@ class DashboardMixin:
         threading.Thread(target=run, daemon=True).start()
 
 
+    @staticmethod
+    def _set_switch_state(sw, active):
+        if not sw:
+            return
+        val = bool(active)
+        sw.set_active(val)
+        if hasattr(sw, "set_state"):
+            sw.set_state(val)
+
     def _safe_sync_tun_switches(self, is_active, gm_active=None):
         self._tun_updating = True
         if hasattr(self, 'tun_switch') and self.tun_switch:
-            self.tun_switch.set_active(bool(is_active))
+            self._set_switch_state(self.tun_switch, bool(is_active))
         if hasattr(self, 'gm_tun_switch') and self.gm_tun_switch:
-            self.gm_tun_switch.set_active(bool(is_active if gm_active is None else gm_active))
+            self._set_switch_state(self.gm_tun_switch, bool(is_active if gm_active is None else gm_active))
         self._tun_updating = False
 
 
@@ -1862,7 +1872,33 @@ class DashboardMixin:
         if getattr(self, "_tun_updating", False) or getattr(self, "_tun_busy", False):
             return
         is_enable = switch.get_active()
-        if is_enable:
+        self._tun_busy = True
+        self._set_tun_switches_sensitive(False)
+        self._safe_sync_tun_switches(is_enable)
+
+        if not is_enable:
+            self.settings["TunMode"] = False
+            self._save_settings()
+            self._update_tun_in_config(False)
+            if self._is_core_running():
+                self._hot_toggle_tun(False)
+            else:
+                self._toast("✅ TUN settings saved (Core not running)")
+                def _unlock_off():
+                    self._tun_busy = False
+                    self._set_tun_switches_sensitive(True)
+                    return False
+                GLib.timeout_add(800, _unlock_off)
+            return
+
+        def _revert_and_unlock(toast_msg=None):
+            self._safe_sync_tun_switches(False)
+            if toast_msg:
+                self._toast(toast_msg)
+            self._tun_busy = False
+            self._set_tun_switches_sensitive(True)
+
+        def _continue_enable():
             ensure_mihomo_executable(self.base_dir)
             conflicts = detect_linux_tun_conflicts()
             if conflicts.get("has_conflict"):
@@ -1881,19 +1917,17 @@ class DashboardMixin:
                     icon="warning",
                 )
                 if choice != "ok":
-                    self._safe_sync_tun_switches(False)
-                    return
+                    _revert_and_unlock()
+                    return False
 
             if not self._is_tun_ready():
                 if is_game_mode_active():
-                    self._safe_sync_tun_switches(False)
-                    self._set_tun_switches_sensitive(True)
-                    self._toast("⚠️ Authorize TUN in Desktop Mode first")
-                    return
+                    _revert_and_unlock("⚠️ Authorize TUN in Desktop Mode first")
+                    return False
                 if not check_user_password_set():
-                    self._safe_sync_tun_switches(False)
+                    _revert_and_unlock()
                     show_password_required_dialog(self, "TUN 模式", "TUN Mode")
-                    return
+                    return False
 
                 bin_path = os.path.join(self.base_dir, "bin", "mihomo")
                 choice = CenterMsgBox.show_ok_cancel(
@@ -1910,22 +1944,17 @@ class DashboardMixin:
                     icon="warning",
                 )
                 if choice != "ok":
-                    self._safe_sync_tun_switches(False)
-                    return
+                    _revert_and_unlock()
+                    return False
 
-                self._tun_busy = True
-                self._set_tun_switches_sensitive(False)
-                self._safe_sync_tun_switches(True)
                 self._toast("⏳ Requesting one-time TUN authorization...")
 
                 def _auth_and_enable():
                     auth_ok = self._authorize_tun_with_pkexec()
                     if not auth_ok:
                         def _on_auth_fail():
-                            self._safe_sync_tun_switches(False)
-                            self._toast("❌ TUN authorization cancelled or failed")
-                            self._tun_busy = False
-                            self._set_tun_switches_sensitive(True)
+                            _revert_and_unlock("❌ TUN authorization cancelled or failed")
+                            return False
                         GLib.idle_add(_on_auth_fail)
                         return
 
@@ -1933,6 +1962,7 @@ class DashboardMixin:
                         self.settings["TunMode"] = True
                         self._save_settings()
                         self._update_tun_in_config(True)
+                        self._safe_sync_tun_switches(True)
                         if self._is_core_running():
                             self._toast("⏳ Switching TUN mode...")
                             # Running mihomo must restart once to inherit the newly applied cap_net_admin capability.
@@ -1945,25 +1975,28 @@ class DashboardMixin:
                             self._toast("✅ TUN authorized & enabled (Start core to apply)")
                             self._tun_busy = False
                             self._set_tun_switches_sensitive(True)
+                        return False
                     GLib.idle_add(_apply_enabled_after_auth)
 
                 threading.Thread(target=_auth_and_enable, daemon=True).start()
-                return
+                return False
 
-        self._tun_busy = True
-        self._set_tun_switches_sensitive(False)
-        self._safe_sync_tun_switches(is_enable)
-        self.settings["TunMode"] = is_enable
-        self._save_settings()
-        self._update_tun_in_config(is_enable)
-        if self._is_core_running():
-            self._hot_toggle_tun(is_enable)
-        else:
-            self._toast("✅ TUN settings saved (Core not running)")
-            def unlock():
-                self._tun_busy = False
-                self._set_tun_switches_sensitive(True)
-            GLib.timeout_add(800, unlock)
+            self.settings["TunMode"] = True
+            self._save_settings()
+            self._update_tun_in_config(True)
+            self._safe_sync_tun_switches(True)
+            if self._is_core_running():
+                self._hot_toggle_tun(True)
+            else:
+                self._toast("✅ TUN settings saved (Core not running)")
+                def _unlock_on():
+                    self._tun_busy = False
+                    self._set_tun_switches_sensitive(True)
+                    return False
+                GLib.timeout_add(800, _unlock_on)
+            return False
+
+        GLib.idle_add(_continue_enable)
 
 
     def _is_in_gamemode(self):
@@ -2403,6 +2436,15 @@ class DashboardMixin:
                     f.write(updated)
             except Exception as e:
                 print(f"Error updating {yaml_name} tun mode: {e}")
+        mode = self.settings.get("RunMode", "enhanced")
+        active_yaml = os.path.join(self.config_dir, "original.yaml" if mode == "native" else "config.yaml")
+        runtime_yaml = os.path.join(self.config_dir, "runtime.yaml")
+        if os.path.exists(active_yaml) and (os.path.exists(runtime_yaml) or os.path.isdir(os.path.join(self.config_dir, "overrides"))):
+            try:
+                ensure_legacy_override_migrated(self.base_dir)
+                ensure_runtime_config_for_base(active_yaml, self.base_dir)
+            except Exception as e:
+                log_app_error("_update_tun_in_config.runtime", e)
 
 
     def _preflight_active_config_test(self):
@@ -2997,9 +3039,9 @@ class DashboardMixin:
     def _safe_sync_portal_switches(self, is_active):
         self._portal_updating = True
         if hasattr(self, 'portal_switch') and self.portal_switch:
-            self.portal_switch.set_active(is_active)
+            self._set_switch_state(self.portal_switch, is_active)
         if hasattr(self, 'gm_portal_switch') and self.gm_portal_switch:
-            self.gm_portal_switch.set_active(is_active)
+            self._set_switch_state(self.gm_portal_switch, is_active)
         self._update_portal_status_label(is_active)
         self._portal_updating = False
 
@@ -3007,9 +3049,9 @@ class DashboardMixin:
     def _safe_sync_autostart_switches(self, is_active):
         self._autostart_updating = True
         if hasattr(self, 'autostart_switch') and self.autostart_switch:
-            self.autostart_switch.set_active(is_active)
+            self._set_switch_state(self.autostart_switch, is_active)
         if hasattr(self, 'gm_autostart_switch') and self.gm_autostart_switch:
-            self.gm_autostart_switch.set_active(is_active)
+            self._set_switch_state(self.gm_autostart_switch, is_active)
         self._update_autostart_status_label(is_active)
         self._autostart_updating = False
 
@@ -3018,54 +3060,63 @@ class DashboardMixin:
         if getattr(self, "_portal_updating", False) or getattr(self, "_portal_busy", False):
             return
         is_disabled = switch.get_active()
-        if not self._confirm_portal_auth_if_needed():
-            self._safe_sync_portal_switches(not is_disabled)
-            return
         self._portal_busy = True
         self._set_portal_switches_sensitive(False)
         self._update_portal_status_label("processing")
-        
-        def run():
-            try:
-                if is_disabled:
-                    if not self._ensure_nm_permissions():
-                        GLib.idle_add(lambda: self._safe_sync_portal_switches(False))
-                        return
-                    target = "/etc/NetworkManager/conf.d/99-dekisugi-connectivity.conf"
-                    try:
-                        with open(target, "w") as f:
-                            f.write("[connectivity]\nuri=\ninterval=0\n")
-                        subprocess.run(["nmcli", "general", "reload"], check=True, timeout=8, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                        GLib.idle_add(lambda: self._toast("✅ Network check disabled (fixed)"))
-                        GLib.idle_add(lambda: self._safe_sync_portal_switches(True))
-                    except Exception as e:
-                        err_msg = str(e)
-                        GLib.idle_add(lambda: self._toast(f"❌ Fix failed: {err_msg}"))
-                        GLib.idle_add(lambda: self._safe_sync_portal_switches(False))
-                else:
-                    if not self._ensure_nm_permissions():
-                        GLib.idle_add(lambda: self._safe_sync_portal_switches(True))
-                        return
-                    target = "/etc/NetworkManager/conf.d/99-dekisugi-connectivity.conf"
-                    try:
-                        with open(target, "w") as f:
-                            f.write("\n")
-                        subprocess.run(["nmcli", "general", "reload"], check=True, timeout=8, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                        GLib.idle_add(lambda: self._toast("✅ Default network check restored"))
-                        GLib.idle_add(lambda: self._safe_sync_portal_switches(False))
-                    except Exception as e:
-                        err_msg = str(e)
-                        GLib.idle_add(lambda: self._toast(f"❌ Restore failed: {err_msg}"))
-                        GLib.idle_add(lambda: self._safe_sync_portal_switches(True))
-            finally:
-                import time
-                time.sleep(0.8)
-                def unlock():
-                    self._portal_busy = False
-                    self._set_portal_switches_sensitive(True)
-                GLib.idle_add(unlock)
 
-        threading.Thread(target=run, daemon=True).start()
+        def _continue_portal():
+            if not self._confirm_portal_auth_if_needed():
+                self._safe_sync_portal_switches(not is_disabled)
+                self._portal_busy = False
+                self._set_portal_switches_sensitive(True)
+                return False
+
+            def run():
+                try:
+                    if is_disabled:
+                        if not self._ensure_nm_permissions():
+                            GLib.idle_add(lambda: (self._safe_sync_portal_switches(False) or False))
+                            return
+                        target = "/etc/NetworkManager/conf.d/99-dekisugi-connectivity.conf"
+                        try:
+                            with open(target, "w", encoding="utf-8") as f:
+                                f.write("[connectivity]\nuri=\ninterval=0\n")
+                            subprocess.run(["nmcli", "general", "reload"], check=True, timeout=8, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                            GLib.idle_add(lambda: (self._toast("✅ Network check disabled (fixed)") or False))
+                            GLib.idle_add(lambda: (self._safe_sync_portal_switches(True) or False))
+                        except Exception as e:
+                            err_msg = str(e)
+                            log_app_error("PortalBypass.disable", e)
+                            GLib.idle_add(lambda m=err_msg: (self._toast(f"❌ Fix failed: {m}") or False))
+                            GLib.idle_add(lambda: (self._safe_sync_portal_switches(False) or False))
+                    else:
+                        if not self._ensure_nm_permissions():
+                            GLib.idle_add(lambda: (self._safe_sync_portal_switches(True) or False))
+                            return
+                        target = "/etc/NetworkManager/conf.d/99-dekisugi-connectivity.conf"
+                        try:
+                            with open(target, "w", encoding="utf-8") as f:
+                                f.write("\n")
+                            subprocess.run(["nmcli", "general", "reload"], check=True, timeout=8, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                            GLib.idle_add(lambda: (self._toast("✅ Default network check restored") or False))
+                            GLib.idle_add(lambda: (self._safe_sync_portal_switches(False) or False))
+                        except Exception as e:
+                            err_msg = str(e)
+                            log_app_error("PortalBypass.restore", e)
+                            GLib.idle_add(lambda m=err_msg: (self._toast(f"❌ Restore failed: {m}") or False))
+                            GLib.idle_add(lambda: (self._safe_sync_portal_switches(True) or False))
+                finally:
+                    time.sleep(0.8)
+                    def unlock():
+                        self._portal_busy = False
+                        self._set_portal_switches_sensitive(True)
+                        return False
+                    GLib.idle_add(unlock)
+
+            threading.Thread(target=run, daemon=True).start()
+            return False
+
+        GLib.idle_add(_continue_portal)
 
 
     def _on_autostart_switch_toggled(self, switch, pspec):
@@ -3075,17 +3126,27 @@ class DashboardMixin:
         self._set_autostart_switches_sensitive(False)
         self._update_autostart_status_label("processing")
         is_enable = switch.get_active()
-        
+
         def run():
             try:
                 autostart_dir = os.path.expanduser("~/.config/autostart")
                 desktop_file = os.path.join(autostart_dir, "dekisugi.desktop")
                 if is_enable:
-                    GLib.idle_add(lambda: self._toast("⏳ Enabling autostart..."))
+                    GLib.idle_add(lambda: (self._toast("⏳ Enabling autostart...") or False))
                     try:
-                        run_user_systemctl(["enable", "dekisugi-core"], check=True)
+                        ensure_user_systemd_units(main_script=MAIN_SCRIPT, python_exe=sys.executable)
+                        try:
+                            run_user_systemctl(["enable", "dekisugi-core"], check=True, timeout=15)
+                        except Exception as first_err:
+                            log_app_error("Autostart.enable.retry", first_err)
+                            run_user_systemctl(["daemon-reload"], timeout=15)
+                            run_user_systemctl(["enable", "dekisugi-core"], check=True, timeout=15)
                     except Exception as e:
-                        print(f"Failed to enable systemd service: {e}")
+                        log_app_error("Autostart.enable", e)
+                        err_msg = str(e)[:60]
+                        GLib.idle_add(lambda m=err_msg: (self._toast(f"❌ Autostart failed: {m}") or False))
+                        GLib.idle_add(lambda: (self._safe_sync_autostart_switches(False) or False))
+                        return
                     try:
                         os.makedirs(autostart_dir, exist_ok=True)
                         script_path = MAIN_SCRIPT
@@ -3100,30 +3161,32 @@ NotShowIn=gamescope;SteamOS;
 """
                         with open(desktop_file, "w", encoding="utf-8") as f:
                             f.write(content)
-                        GLib.idle_add(lambda: self._toast("✅ Autostart enabled (Systemd + Tray)"))
-                        GLib.idle_add(lambda: self._safe_sync_autostart_switches(True))
+                        GLib.idle_add(lambda: (self._toast("✅ Autostart enabled (Systemd + Tray)") or False))
+                        GLib.idle_add(lambda: (self._safe_sync_autostart_switches(True) or False))
                     except Exception as e:
-                        GLib.idle_add(lambda: self._toast(f"❌ Autostart failed: {e}"))
-                        GLib.idle_add(lambda: self._safe_sync_autostart_switches(False))
+                        log_app_error("Autostart.desktop", e)
+                        err_msg = str(e)[:60]
+                        GLib.idle_add(lambda m=err_msg: (self._toast(f"❌ Autostart failed: {m}") or False))
+                        GLib.idle_add(lambda: (self._safe_sync_autostart_switches(False) or False))
                 else:
-                    GLib.idle_add(lambda: self._toast("⏳ Disabling autostart..."))
+                    GLib.idle_add(lambda: (self._toast("⏳ Disabling autostart...") or False))
                     try:
-                        run_user_systemctl(["disable", "dekisugi-core"])
+                        run_user_systemctl(["disable", "dekisugi-core"], timeout=15)
                     except Exception as e:
-                        print(f"Failed to disable systemd service: {e}")
+                        log_app_error("Autostart.disable", e)
                     if os.path.exists(desktop_file):
                         try:
                             os.remove(desktop_file)
                         except Exception as e:
-                            print(f"Failed to remove desktop file: {e}")
-                    GLib.idle_add(lambda: self._toast("🚫 Autostart disabled"))
-                    GLib.idle_add(lambda: self._safe_sync_autostart_switches(False))
+                            log_app_error("Autostart.remove_desktop", e)
+                    GLib.idle_add(lambda: (self._toast("🚫 Autostart disabled") or False))
+                    GLib.idle_add(lambda: (self._safe_sync_autostart_switches(False) or False))
             finally:
-                import time
                 time.sleep(0.8)
                 def unlock():
                     self._autostart_busy = False
                     self._set_autostart_switches_sensitive(True)
+                    return False
                 GLib.idle_add(unlock)
 
         threading.Thread(target=run, daemon=True).start()
@@ -3187,9 +3250,19 @@ NotShowIn=gamescope;SteamOS;
                 
             GLib.idle_add(lambda: self._toast("⏳ Enabling autostart..."))
             try:
-                run_user_systemctl(["enable", "dekisugi-core"], check=True)
+                ensure_user_systemd_units(main_script=MAIN_SCRIPT, python_exe=sys.executable)
+                try:
+                    run_user_systemctl(["enable", "dekisugi-core"], check=True, timeout=15)
+                except Exception as first_err:
+                    log_app_error("Autostart.enable.retry", first_err)
+                    run_user_systemctl(["daemon-reload"], timeout=15)
+                    run_user_systemctl(["enable", "dekisugi-core"], check=True, timeout=15)
             except Exception as e:
-                print(f"Failed to enable systemd service: {e}")
+                log_app_error("Autostart.enable", e)
+                err_msg = str(e)[:60]
+                GLib.idle_add(lambda m=err_msg: self._toast(f"❌ Autostart failed: {m}"))
+                GLib.idle_add(lambda: self._safe_sync_autostart_switches(False))
+                return
 
             os.makedirs(autostart_dir, exist_ok=True)
             
@@ -3233,9 +3306,9 @@ Icon={os.path.join(BASE_DIR, "dekisugi.png")}
             import time
             time.sleep(0.5)
             try:
-                run_user_systemctl(["disable", "dekisugi-core"])
+                run_user_systemctl(["disable", "dekisugi-core"], timeout=15)
             except Exception as e:
-                print(f"Failed to disable systemd service: {e}")
+                log_app_error("Autostart.disable", e)
 
             if os.path.exists(desktop_file):
                 os.remove(desktop_file)

@@ -29,6 +29,8 @@ from dekisugi_app.common.system_linux import (
     _is_core_process_alive,
     _list_mihomo_pids,
     apply_system_proxy_port,
+    authorize_tun_permissions,
+    check_user_password_set,
     clear_system_proxy_completely,
     ensure_mihomo_executable,
     inspect_elevated_permissions,
@@ -482,17 +484,18 @@ def revoke_permissions_global(base_dir=BASE_DIR) -> bool:
 
 
 def _run_headless_cli(argv):
-    """Execute non-GUI subcommands (--start-foreground, --start, --stop, --cleanup-proxy, --revoke-permissions, --update, --pull-native) without importing GTK3/Cairo."""
+    """Execute non-GUI subcommands (--start-foreground, --start, --stop, --cleanup-proxy, --auth-tun, --revoke-permissions, --update, --pull-native) without importing GTK3/Cairo."""
     parser = argparse.ArgumentParser(description="dekisugi")
     parser.add_argument("--start", action="store_true")
     parser.add_argument("--start-foreground", action="store_true")
     parser.add_argument("--stop", action="store_true")
     parser.add_argument("--cleanup-proxy", action="store_true")
+    parser.add_argument("--auth-tun", action="store_true")
     parser.add_argument("--revoke-permissions", action="store_true")
     parser.add_argument("--update", action="store_true")
     parser.add_argument("--pull-native", action="store_true")
     args, _ = parser.parse_known_args(argv)
-    if not (args.stop or args.cleanup_proxy or args.revoke_permissions):
+    if not (args.stop or args.cleanup_proxy or args.revoke_permissions or args.auth_tun):
         cleanup_leftover_update_artifacts()
 
     if args.update:
@@ -506,6 +509,11 @@ def _run_headless_cli(argv):
     elif args.cleanup_proxy:
         cleanup_proxy_if_core_stopped()
         sys.exit(0)
+    elif args.auth_tun:
+        if not check_user_password_set():
+            print("[dekisugi] 未检测到系统登录密码，无法授予 TUN 权限 / No Linux user password set.", file=sys.stderr)
+            sys.exit(2)
+        sys.exit(0 if authorize_tun_permissions() else 1)
     elif args.revoke_permissions:
         sys.exit(0 if revoke_permissions_global() else 1)
     elif args.stop:
@@ -533,6 +541,7 @@ _HEADLESS_CLI_FLAGS = {
     "--start-foreground",
     "--stop",
     "--cleanup-proxy",
+    "--auth-tun",
     "--revoke-permissions",
     "--update",
     "--pull-native",

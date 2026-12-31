@@ -70,10 +70,15 @@
 
 #### Quick Steps
 1. Download the matching `.tar.gz` archive (prefer `.tar.gz` to preserve executable bits) and extract it to a fixed directory (e.g., `~/Applications/dekisugi`).
-2. Double-click **`Dekisugi.desktop`** (`Dekisugi (Start)`) in Dolphin or run `./Start_Dekisugi.sh` in a terminal. **Do not double-click `dekisugi.py`** directly, as file managers usually open `.py` files in a text editor.
-3. Keep `Dekisugi.desktop` and `Start_Dekisugi.sh` together in the extracted folder. If you move or rename the folder later, launch `Dekisugi.desktop` once from the new location to refresh menu, desktop, autostart, and Steam shortcut paths. (If Steam is running during the move, exit Steam once before relaunching so `shortcuts.vdf` updates cleanly; if the core was left running in background, click **Restart Service** once.)
-4. On first launch, paste 1–3 subscription URLs in **Enhanced Mode** and click **Save URLs** (or download and validate a native config in **Original Mode**), then start the core.
-5. **Passwordless SteamOS note**: System proxy mode, subscriptions, delay tests, autostart, and GameMode shortcut creation do **not** require a user password. Only **TUN Mode** and **Portal Bypass** prompt for one-time authorization; if no password is set yet, the UI guides you to run `passwd` in `Konsole`.
+2. **Ubuntu / Debian minimal-install prerequisites**: On minimal Ubuntu 22.04 / 24.04 LTS or Debian desktops, install GTK3, Cairo bindings, and the optional tray indicator first:
+   ```bash
+   sudo apt update && sudo apt install -y python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1
+   ```
+   Both **Ubuntu 22.04 LTS** (Polkit 0.105 `.pkla`) and **Ubuntu 24.04 LTS** (Polkit 124 `.rules`) are supported automatically; **Snap Firefox** picks up the GNOME `gsettings` system proxy automatically. If any required GUI binding is missing, launching Dekisugi prints and displays the exact install command for your distro.
+3. Double-click **`Dekisugi.desktop`** (`Dekisugi (Start)`) in Dolphin or run `./Start_Dekisugi.sh` in a terminal. **Do not double-click `dekisugi.py`** directly, as file managers usually open `.py` files in a text editor.
+4. Keep `Dekisugi.desktop` and `Start_Dekisugi.sh` together in the extracted folder. If you move or rename the folder later, launch `Dekisugi.desktop` once from the new location to refresh menu, desktop, autostart, and Steam shortcut paths. (If Steam is running during the move, exit Steam once before relaunching so `shortcuts.vdf` updates cleanly; if the core was left running in background, click **Restart Service** once.)
+5. On first launch, paste 1–3 subscription URLs in **Enhanced Mode** and click **Save URLs** (or download and validate a native config in **Original Mode**), then start the core.
+6. **Passwordless SteamOS note**: System proxy mode, subscriptions, delay tests, autostart, and GameMode shortcut creation do **not** require a user password. Only **TUN Mode** and **Portal Bypass** prompt for one-time authorization; if no password is set yet, the UI guides you to run `passwd` in `Konsole`.
 
 ---
 
@@ -192,10 +197,15 @@ python3 -m unittest discover -s tests -v
 
 #### 快速上手
 1. 下载对应的 `.tar.gz` 发行包（推荐 `.tar.gz` 以保留可执行权限），解压到固定目录（如 `~/Applications/dekisugi`）。
-2. 在 Dolphin 中双击 **`Dekisugi.desktop`**（显示为 `Dekisugi (Start)`），或在终端运行 `./Start_Dekisugi.sh`。**不要直接双击 `dekisugi.py`**，文件管理器通常会用文本编辑器打开它。
-3. 请保持 `Dekisugi.desktop` 和 `Start_Dekisugi.sh` 位于同一目录。后续若移动或重命名整个文件夹，在新位置双击一次 `Dekisugi.desktop` 即可同步更新快捷方式、自启项与 Steam 路径（若移动时 Steam 正在运行，需先退出一次 Steam 再重开以刷新 `shortcuts.vdf`；若核心此前留在后台运行，重开面板后点一次 **重启服务** 即可切到新路径）。
-4. 首次启动后，在 **增强模式** 填入 1–3 路订阅地址并点击 **保存地址**（或在 **原生模式** 下载并通过 `mihomo -t` 校验），再启动核心。
-5. **免密码说明**：系统代理模式、订阅更新、测速、开机自启与入库 GameMode 均无需密码；仅开启 **TUN 模式** 或 **禁用门户检测** 时会检查系统密码，未设置时会引导在 `Konsole` 执行 `passwd`。
+2. **Ubuntu / Debian 精简安装依赖**：在 Ubuntu 22.04 / 24.04 LTS 或 Debian 精简安装环境中，请先安装 GTK3、Cairo 绑定与可选托盘组件：
+   ```bash
+   sudo apt update && sudo apt install -y python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1
+   ```
+   程序会自动兼容 **Ubuntu 22.04 LTS**（Polkit 0.105 `.pkla`）与 **Ubuntu 24.04 LTS**（Polkit 124 `.rules`）；**Snap 版 Firefox** 会自动跟随 GNOME `gsettings` 系统代理。若缺少必需图形依赖，启动时会弹出或打印对应发行版的安装命令。
+3. 在 Dolphin 中双击 **`Dekisugi.desktop`**（显示为 `Dekisugi (Start)`），或在终端运行 `./Start_Dekisugi.sh`。**不要直接双击 `dekisugi.py`**，文件管理器通常会用文本编辑器打开它。
+4. 请保持 `Dekisugi.desktop` 和 `Start_Dekisugi.sh` 位于同一目录。后续若移动或重命名整个文件夹，在新位置双击一次 `Dekisugi.desktop` 即可同步更新快捷方式、自启项与 Steam 路径（若移动时 Steam 正在运行，需先退出一次 Steam 再重开以刷新 `shortcuts.vdf`；若核心此前留在后台运行，重开面板后点一次 **重启服务** 即可切到新路径）。
+5. 首次启动后，在 **增强模式** 填入 1–3 路订阅地址并点击 **保存地址**（或在 **原生模式** 下载并通过 `mihomo -t` 校验），再启动核心。
+6. **免密码说明**：系统代理模式、订阅更新、测速、开机自启与入库 GameMode 均无需密码；仅开启 **TUN 模式** 或 **禁用门户检测** 时会检查系统密码，未设置时会引导在 `Konsole` 执行 `passwd`。
 
 ---
 

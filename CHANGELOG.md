@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-31
+
+### Added / 新增
+- **Ubuntu 22.04 LTS `.pkla` 兼容 & 精简桌面依赖预检**：按 `pkaction --version` 自动识别老版 Polkit（`< 0.106`），同步写入并可一键撤销 `.pkla` 授权规则；启动 GUI 前检测 GTK3 与 `gi.require_foreign("cairo")`，缺包时给出对应发行版的一行安装命令（[`README.md`](README.md) 同步补充 Ubuntu / Debian 指引）。
+  - **Ubuntu 22.04 `.pkla` support & GUI dependency preflight**: Added version-aware Polkit `< 0.106` `.pkla` rule generation and cleanup alongside `.rules`, plus pre-launch GTK3 / `gi-cairo` detection with distro-specific install hints in dialogs, stderr, and [`README.md`](README.md).
+- **蓝牙手柄热插拔与断连自动重连**：重写 `GamepadController` 轮询为 `select` + 断连复位重连循环，支持进入游戏模式后再连接手柄、蓝牙断连自动清理长按定时器并在重连后恢复操控。
+  - **Bluetooth gamepad hotplug & auto-reconnect**: Switched `GamepadController` to interruptible `select` polling with automatic rescan, axis/hold-timer reset on disconnect, and clean `stop()` shutdown.
+
+### Changed & Improved / 变更与优化
+- **修复顶栏三开关状态竞争、关闭按钮红底残留与单节点测速崩溃**：
+  - 隐藏/显示窗口时统一重置自定义标题栏控制按钮状态，修复从托盘恢复后右上角 `×` 一直卡红色 hover 的问题；
+  - 确认弹窗前锁定 `_busy` 并通过 `GLib.idle_add` 脱离 `notify::active` 同步栈，同时同步 `set_active()` 与 `set_state()`，解决「禁用门户检测」滑块右移未变红与授权弹窗期间被轮询打断的问题；
+  - `_update_tun_in_config()` 同步重建 `config/runtime.yaml`，修复首次授权 TUN 后拨杆被旧 `runtime.yaml` 打回关闭的问题；
+  - 抽取 `ensure_user_systemd_units()` 并在启用开机自启前确保 unit 就绪、超时放宽至 15 秒且失败自动重载重试并记入 `app_error.log`；
+  - 为 `NodesViewMixin._format_delay_text` 补齐 `@staticmethod`，修复节点页单个节点测速崩溃的 `TypeError`。
+  - **UI & toggle reliability fixes**: Cleared stuck GTK3 `PRELIGHT`/icon state on titlebar buttons across hide/map; locked `_busy` flags and deferred modal prompts via `GLib.idle_add` while keeping `set_active()`/`set_state()` synchronized; rebuilt `config/runtime.yaml` when toggling TUN; extracted `ensure_user_systemd_units()` with 15s autostart timeout/retry and proper error logging; added missing `@staticmethod` to `NodesViewMixin._format_delay_text`.
+
+### Security & Reliability / 安全与稳定性加固
+- **提权逻辑单一事实源（`--auth-tun`）**：删除 `START_SH` 中重复手写的 `helper.sh` 与 Polkit action 列表，统一委托无头 CLI `python3 dekisugi.py --auth-tun` 调用 `system_linux.py` 生成器。
+  - **Single source of truth for TUN authorization (`--auth-tun`)**: Replaced duplicated inline polkit/helper bash in `START_SH` with headless `--auth-tun` calling `authorize_tun_permissions()` directly.
+- **LAN 扫码配置页洗掉 URL `?t=` 与会话 TTL**：首次扫码 `GET /?t=...` 种下 `HttpOnly; SameSite=Strict` Cookie 后立刻 `303` 重定向到 `/`，表单 `action="/"` 与返回链接 `href="/"` 不再携带 query token，并增加 30 分钟会话 TTL 过期校验。
+  - **LAN QR server URL-token scrubbing & session TTL**: Added `303` redirect to `/` after initial `?t=` auth, removed `?t=` from form actions and back links, and enforced a 30-minute session TTL.
+- **供应链信任锚点对齐 `dekisugiwin v1.0.6`**：`package_release.py` 对上游 `assets[].digest` 改为严格 Fail-Closed，并在打包脚本与 `ci.yml` 中固化 `Mihomo v1.19.34` 三架构 SHA-256 锚点。
+  - **Pinned supply-chain SHA-256 anchors**: Made `package_release.py` Fail-Closed on missing/invalid API `digest` and pinned `Mihomo v1.19.34` Linux archive SHA-256 digests in both `package_release.py` and `ci.yml`.
+
 ## [1.0.1] - 2026-12-30
 
 ### Added / 新增

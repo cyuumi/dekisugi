@@ -1,28 +1,31 @@
 """Dekisugi module: steam/gamepad.py."""
 
 
-
 class GamepadController:
-    """A simple background thread to read /dev/input/js* and simulate GTK focus movements."""
+    """Background thread polling /dev/input/js* with hotplug and Bluetooth disconnect recovery."""
+
     def __init__(self, window):
         self.window = window
         self.running = True
-        
-        # We need state to prevent continuous trigger when axis is held
         self.axis_state = {}
-        import time
         self._last_btn_time = {}
         self._last_axis_time = 0.0
-        
-        # 连续长按加速度定时器与状态
         self._hold_timer = None
         self._held_direction = None
         self._hold_start_time = 0.0
         self._hold_step_delay = 0.20
-        
+
         import threading
         self.thread = threading.Thread(target=self._poll_joystick, daemon=True)
         self.thread.start()
+
+    def stop(self):
+        self.running = False
+        try:
+            from gi.repository import GLib
+            GLib.idle_add(lambda: (self._stop_hold_repeat() or False))
+        except Exception:
+            pass
 
     def _start_hold_repeat(self, direction):
         import time
@@ -34,65 +37,91 @@ class GamepadController:
     def _stop_hold_repeat(self):
         from gi.repository import GLib
         if self._hold_timer:
-            GLib.source_remove(self._hold_timer)
+            try:
+                GLib.source_remove(self._hold_timer)
+            except Exception:
+                pass
             self._hold_timer = None
         self._held_direction = None
 
     def _schedule_next_hold_step(self):
         from gi.repository import GLib
-        if not self._held_direction:
+        if not self._held_direction or not self.running:
             return
         ms = int(max(25, self._hold_step_delay * 1000))
         self._hold_timer = GLib.timeout_add(ms, self._on_hold_step)
 
     def _on_hold_step(self):
-        if not self._held_direction:
+        if not self._held_direction or not self.running:
             return False
         import time
         self.window.navigate_focus(self._held_direction)
-        # 重复触发间隔从 200ms 递减至 25ms
         held_time = time.time() - self._hold_start_time
         self._hold_step_delay = max(0.025, 0.20 * (0.85 ** (held_time * 5)))
         self._schedule_next_hold_step()
         return False
-        
-    def _poll_joystick(self):
-        import glob
-        import struct
-        from gi.repository import GLib, Gtk
-        
-        # Find first joystick
-        js_devices = glob.glob('/dev/input/js*')
-        if not js_devices:
-            return
-            
+
+    def _sleep_interruptible(self, seconds):
+        import time
+        deadline = time.monotonic() + max(0.0, float(seconds))
+        while self.running:
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                break
+            time.sleep(min(0.2, rem))
+
+    def _reset_after_disconnect(self, glib_mod):
+        self.axis_state.clear()
         try:
-            with open(js_devices[0], 'rb') as f:
-                while self.running:
-                    evbuf = f.read(8)
-                    if evbuf:
-                        t, value, type_, number = struct.unpack('IhBB', evbuf)
-                        
+            glib_mod.idle_add(lambda: (self._stop_hold_repeat() or False))
+        except Exception:
+            pass
+
+    def _poll_joystick(self, poll_interval=1.0, select_timeout=0.25):
+        import glob
+        import os
+        import select
+        import struct
+        from gi.repository import GLib
+
+        while self.running:
+            js_devices = sorted(glob.glob("/dev/input/js*"))
+            if not js_devices:
+                self._sleep_interruptible(poll_interval)
+                continue
+
+            dev_path = js_devices[0]
+            try:
+                with open(dev_path, "rb", buffering=0) as f:
+                    fd = f.fileno()
+                    while self.running:
+                        readable, _, _ = select.select([fd], [], [], select_timeout)
+                        if not readable:
+                            continue
+                        evbuf = os.read(fd, 8)
+                        if not evbuf or len(evbuf) < 8:
+                            self._reset_after_disconnect(GLib)
+                            break
+                        _t, value, type_, number = struct.unpack("IhBB", evbuf)
                         if type_ & 0x01:
-                            if value == 1:
-                                GLib.idle_add(self._handle_button, number, 1)
-                            elif value == 0:
-                                GLib.idle_add(self._handle_button, number, 0)
-                                
+                            if value in (0, 1):
+                                GLib.idle_add(self._handle_button, number, value)
                         elif type_ & 0x02:
                             threshold = 16000
-                            # Only trigger once per cross of threshold
                             is_active = abs(value) > threshold
                             last_state = self.axis_state.get(number, False)
-                            
                             if is_active and not last_state:
                                 self.axis_state[number] = True
                                 GLib.idle_add(self._handle_axis, number, value, 1)
                             elif not is_active and last_state:
                                 self.axis_state[number] = False
                                 GLib.idle_add(self._handle_axis, number, value, 0)
-        except Exception as e:
-            pass
+            except OSError:
+                self._reset_after_disconnect(GLib)
+                self._sleep_interruptible(poll_interval)
+            except Exception:
+                self._reset_after_disconnect(GLib)
+                self._sleep_interruptible(poll_interval)
 
     def _handle_button(self, btn_num, state=1):
         if state == 0:

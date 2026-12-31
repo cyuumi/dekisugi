@@ -99,8 +99,10 @@ class TestLanConfigWebServer(unittest.TestCase):
         return b"".join(chunks).decode("utf-8", errors="replace")
 
     def test_get_with_valid_query_token_renders_and_escapes(self):
-        status, headers, body = self._request("GET", f"/?t={urllib.parse.quote(self.token, safe='')}")
-        self.assertEqual(status, 200)
+        status, headers, redir_body = self._request("GET", f"/?t={urllib.parse.quote(self.token, safe='')}")
+        self.assertEqual(status, 303)
+        self.assertEqual(headers.get("Location"), "/")
+        self.assertEqual(redir_body, "")
         self.assertIn("no-store", headers.get("Cache-Control", ""))
         self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
         self.assertEqual(headers.get("X-Frame-Options"), "DENY")
@@ -109,7 +111,16 @@ class TestLanConfigWebServer(unittest.TestCase):
         self.assertIn(f"{web_server.WEB_TOKEN_COOKIE}={self.token}", cookie)
         self.assertIn("HttpOnly", cookie)
         self.assertIn("SameSite=Strict", cookie)
-        self.assertIn(f'action="/?t={urllib.parse.quote(self.token, safe="")}"', body)
+        self.assertIn("Max-Age=", cookie)
+
+        status, headers, body = self._request(
+            "GET",
+            "/",
+            headers={"Cookie": f"{web_server.WEB_TOKEN_COOKIE}={self.token}"},
+        )
+        self.assertEqual(status, 200)
+        self.assertIn('action="/"', body)
+        self.assertNotIn('action="/?t=', body)
         self.assertIn(f'<input type="hidden" name="t" value="{self.token}">', body)
         self.assertIn("&amp;", body)
         self.assertIn("&quot;", body)
@@ -166,7 +177,8 @@ class TestLanConfigWebServer(unittest.TestCase):
             headers={"Content-Type": "application/x-www-form-urlencoded"},
         )
         self.assertEqual(status, 200)
-        self.assertIn(f'href="/?t={urllib.parse.quote(self.token, safe="")}"', body)
+        self.assertIn('href="/"', body)
+        self.assertNotIn("?t=", body)
         self.assertIn("#465463", body)
         self.assertNotIn("#4f46e5", body)
         self.assertIn('data-status="success"', body)
@@ -263,6 +275,35 @@ class TestLanConfigWebServer(unittest.TestCase):
             f"POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {oversized}\r\nConnection: close\r\n\r\n"
         )
         self.assertIn(" 413 ", resp_big.splitlines()[0])
+
+    def test_session_ttl_expiration_rejects_get_and_post(self):
+        import time as _time
+        self.srv._httpd.session_expires_at = _time.monotonic() - 1.0
+        status_get, headers_get, _ = self._request(
+            "GET",
+            f"/?t={urllib.parse.quote(self.token, safe='')}",
+        )
+        self.assertEqual(status_get, 403)
+        self.assertIn("Max-Age=0", headers_get.get("Set-Cookie", ""))
+
+        status_cookie, _, _ = self._request(
+            "GET",
+            "/",
+            headers={"Cookie": f"{web_server.WEB_TOKEN_COOKIE}={self.token}"},
+        )
+        self.assertEqual(status_cookie, 403)
+
+        form = urllib.parse.urlencode(
+            {"t": self.token, "action": "save_enhanced", "u1": "https://example.com/expired"}
+        ).encode("utf-8")
+        status_post, headers_post, _ = self._request(
+            "POST",
+            "/",
+            body=form,
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        self.assertEqual(status_post, 403)
+        self.assertIn("Max-Age=0", headers_post.get("Set-Cookie", ""))
 
     def test_stop_closes_socket_and_allows_rebind(self):
         port = self.port

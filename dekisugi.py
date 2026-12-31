@@ -6,7 +6,11 @@ Thin CLI/GUI dispatcher and compatibility re-export facade for dekisugi_app/.
 
 import sys
 
-from dekisugi_app.common.constants import _configure_glibc_allocator
+from dekisugi_app.common.constants import (
+    _configure_glibc_allocator,
+    check_gui_dependencies,
+    notify_missing_gui_deps_and_exit,
+)
 
 _configure_glibc_allocator()
 
@@ -15,6 +19,7 @@ _HEADLESS_CLI_FLAGS = {
     "--start-foreground",
     "--stop",
     "--cleanup-proxy",
+    "--auth-tun",
     "--revoke-permissions",
     "--update",
     "--pull-native",
@@ -24,6 +29,9 @@ if __name__ == "__main__":
     if any(flag in _HEADLESS_CLI_FLAGS for flag in _argv):
         from dekisugi_app.core.lifecycle import _run_headless_cli
         _run_headless_cli(_argv)
+    _gui_ok, _gui_missing = check_gui_dependencies()
+    if not _gui_ok:
+        notify_missing_gui_deps_and_exit(_gui_missing)
 
 from dekisugi_app.common.constants import (
     APP_VERSION,

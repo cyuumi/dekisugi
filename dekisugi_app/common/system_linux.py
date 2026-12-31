@@ -14,7 +14,7 @@ import tempfile
 import threading
 import time
 
-from dekisugi_app.common.constants import BASE_DIR, GSETTINGS_IGNORE_HOSTS, NO_PROXY_CSV, STOP_SH, _clean_subprocess_env, is_game_mode_active, log_app_error
+from dekisugi_app.common.constants import BASE_DIR, GSETTINGS_IGNORE_HOSTS, MAIN_SCRIPT, NO_PROXY_CSV, STOP_SH, _clean_subprocess_env, is_game_mode_active, log_app_error
 
 _STD_TOOL_DIRS = ("/usr/bin", "/bin", "/usr/sbin", "/sbin", "/usr/local/bin")
 _PROXY_BACKUP_LOCK = threading.Lock()
@@ -23,6 +23,10 @@ _SYSTEM_PROXY_LOCK = threading.Lock()
 
 POLKIT_RESOLVED_RULE_PATH = "/etc/polkit-1/rules.d/99-dekisugi-resolved.rules"
 POLKIT_NM_RELOAD_RULE_PATH = "/etc/polkit-1/rules.d/99-dekisugi-nm-reload.rules"
+POLKIT_LOCALAUTHORITY_DIR = "/etc/polkit-1/localauthority"
+POLKIT_PKLA_DIR = "/etc/polkit-1/localauthority/50-local.d"
+POLKIT_RESOLVED_PKLA_PATH = "/etc/polkit-1/localauthority/50-local.d/99-dekisugi-resolved.pkla"
+POLKIT_NM_RELOAD_PKLA_PATH = "/etc/polkit-1/localauthority/50-local.d/99-dekisugi-nm-reload.pkla"
 NM_CONNECTIVITY_CONF_PATH = "/etc/NetworkManager/conf.d/99-dekisugi-connectivity.conf"
 RESOLVED_ALLOWED_ACTIONS = (
     "org.freedesktop.resolve1.flush-caches",
@@ -695,6 +699,107 @@ def get_current_unix_username() -> str:
     return validate_unix_username(pwd.getpwuid(os.getuid()).pw_name)
 
 
+def ensure_user_systemd_units(main_script=None, python_exe=None) -> bool:
+    """Create or update dekisugi-core user systemd units and reload daemon when changed."""
+    eff_script = main_script or MAIN_SCRIPT
+    eff_python = python_exe or sys.executable
+    systemd_dir = os.path.expanduser("~/.config/systemd/user")
+    os.makedirs(systemd_dir, exist_ok=True)
+    service_file = os.path.join(systemd_dir, "dekisugi-core.service")
+    service_content = f"""[Unit]
+Description=Dekisugi Proxy Core
+After=network.target
+Before=graphical-session-pre.target gamescope-session.target
+OnFailure=dekisugi-core-cleanup.service
+
+[Service]
+Type=notify
+NotifyAccess=all
+TimeoutStartSec=15
+Environment=MALLOC_ARENA_MAX=2
+ExecStart={eff_python} {eff_script} --start-foreground
+ExecStop={eff_python} {eff_script} --stop
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
+"""
+    cleanup_service_file = os.path.join(systemd_dir, "dekisugi-core-cleanup.service")
+    cleanup_service_content = f"""[Unit]
+Description=Dekisugi Proxy Failure Cleanup
+
+[Service]
+Type=oneshot
+ExecStart={eff_python} {eff_script} --cleanup-proxy
+"""
+    units_changed = False
+    for unit_path, unit_body in (
+        (service_file, service_content),
+        (cleanup_service_file, cleanup_service_content),
+    ):
+        existing = None
+        if os.path.exists(unit_path):
+            with open(unit_path, "r", encoding="utf-8") as rf:
+                existing = rf.read()
+        if existing != unit_body:
+            with open(unit_path, "w", encoding="utf-8", newline="\n") as wf:
+                wf.write(unit_body)
+            units_changed = True
+    if units_changed:
+        run_user_systemctl(["daemon-reload"], timeout=15)
+    return os.path.isfile(service_file) and os.path.isfile(cleanup_service_file)
+
+
+def parse_polkit_version(raw_text: str):
+    """Parse `pkaction --version` output into an integer tuple (e.g. '0.105' -> (0, 105))."""
+    m = re.search(r"(\d+(?:\.\d+)*)", str(raw_text or ""))
+    if not m:
+        return ()
+    return tuple(int(part) for part in m.group(1).split("."))
+
+
+def is_legacy_polkit_pkla_host(localauthority_dir: str = POLKIT_LOCALAUTHORITY_DIR) -> bool:
+    """Return True on Debian/Ubuntu 22.04-era hosts using Polkit < 0.106 localauthority (.pkla)."""
+    if not os.path.lexists(localauthority_dir):
+        return False
+    pkaction_bin = resolve_system_tool("pkaction")
+    if not pkaction_bin:
+        return False
+    ok, out_s, err_s, rc = run_system_command_capture([pkaction_bin, "--version"], timeout=2.0)
+    if not ok or rc != 0:
+        return False
+    ver = parse_polkit_version((out_s or "") + " " + (err_s or ""))
+    return len(ver) >= 2 and ver[0] == 0 and ver[1] < 106
+
+
+def build_resolved_pkla_rule(username: str) -> str:
+    """Build single-user polkit 0.105 (.pkla) rule allowing only the 5 required resolve1 actions."""
+    user = validate_unix_username(username)
+    actions = ";".join(RESOLVED_ALLOWED_ACTIONS)
+    return (
+        "[Dekisugi systemd-resolved control]\n"
+        f"Identity=unix-user:{user}\n"
+        f"Action={actions}\n"
+        "ResultAny=yes\n"
+        "ResultInactive=yes\n"
+        "ResultActive=yes\n"
+    )
+
+
+def build_nm_reload_pkla_rule(username: str) -> str:
+    """Build single-user polkit 0.105 (.pkla) rule allowing only NetworkManager.reload."""
+    user = validate_unix_username(username)
+    return (
+        "[Dekisugi NetworkManager reload]\n"
+        f"Identity=unix-user:{user}\n"
+        "Action=org.freedesktop.NetworkManager.reload\n"
+        "ResultAny=yes\n"
+        "ResultInactive=yes\n"
+        "ResultActive=yes\n"
+    )
+
+
 def build_resolved_polkit_rule(username: str) -> str:
     """Build minimal single-user polkit rule allowing only the 5 required resolve1 actions."""
     user = validate_unix_username(username)
@@ -723,9 +828,20 @@ def build_nm_reload_polkit_rule(username: str) -> str:
     )
 
 
-def build_tun_auth_script(username: str) -> str:
+def build_tun_auth_script(username: str, include_pkla=None) -> str:
     """Build root helper script invoked via pkexec with BIN passed as $1."""
     rule_text = build_resolved_polkit_rule(username)
+    use_pkla = is_legacy_polkit_pkla_host() if include_pkla is None else bool(include_pkla)
+    pkla_block = ""
+    if use_pkla:
+        pkla_text = build_resolved_pkla_rule(username)
+        pkla_block = (
+            f"mkdir -p {POLKIT_PKLA_DIR}\n"
+            f"cat > {POLKIT_RESOLVED_PKLA_PATH} << 'EOFPKLA'\n"
+            f"{pkla_text}"
+            "EOFPKLA\n"
+            f"chmod 0644 {POLKIT_RESOLVED_PKLA_PATH}\n"
+        )
     return (
         "#!/bin/bash\n"
         "set -euo pipefail\n"
@@ -741,13 +857,25 @@ def build_tun_auth_script(username: str) -> str:
         f"{rule_text}"
         "EOFRULE\n"
         f"chmod 0644 {POLKIT_RESOLVED_RULE_PATH}\n"
+        f"{pkla_block}"
     )
 
 
-def build_portal_auth_script(username: str) -> str:
+def build_portal_auth_script(username: str, include_pkla=None) -> str:
     """Build root helper script invoked via pkexec with TARGET=$1 and TARGET_USER=$2."""
     user = validate_unix_username(username)
     rule_text = build_nm_reload_polkit_rule(user)
+    use_pkla = is_legacy_polkit_pkla_host() if include_pkla is None else bool(include_pkla)
+    pkla_block = ""
+    if use_pkla:
+        pkla_text = build_nm_reload_pkla_rule(user)
+        pkla_block = (
+            f"mkdir -p {POLKIT_PKLA_DIR}\n"
+            f"cat > {POLKIT_NM_RELOAD_PKLA_PATH} << 'EOFPKLA'\n"
+            f"{pkla_text}"
+            "EOFPKLA\n"
+            f"chmod 0644 {POLKIT_NM_RELOAD_PKLA_PATH}\n"
+        )
     return (
         "#!/bin/bash\n"
         "set -euo pipefail\n"
@@ -771,6 +899,7 @@ def build_portal_auth_script(username: str) -> str:
         f"{rule_text}"
         "EOFRULE\n"
         f"chmod 0644 {POLKIT_NM_RELOAD_RULE_PATH}\n"
+        f"{pkla_block}"
     )
 
 
@@ -784,7 +913,8 @@ def build_revoke_permissions_script() -> str:
         'if [ -n "$BIN" ] && [ -f "$BIN" ] && command -v setcap >/dev/null 2>&1; then\n'
         '    setcap -r "$BIN" 2>/dev/null || true\n'
         "fi\n"
-        f"rm -f {POLKIT_RESOLVED_RULE_PATH} {POLKIT_NM_RELOAD_RULE_PATH} {NM_CONNECTIVITY_CONF_PATH}\n"
+        f"rm -f {POLKIT_RESOLVED_RULE_PATH} {POLKIT_NM_RELOAD_RULE_PATH} "
+        f"{POLKIT_RESOLVED_PKLA_PATH} {POLKIT_NM_RELOAD_PKLA_PATH} {NM_CONNECTIVITY_CONF_PATH}\n"
         "if command -v nmcli >/dev/null 2>&1; then\n"
         "    timeout 8 nmcli general reload >/dev/null 2>&1 || true\n"
         "fi\n"
@@ -818,12 +948,15 @@ def inspect_elevated_permissions(base_dir=BASE_DIR):
 
     rules_dir = os.path.dirname(POLKIT_RESOLVED_RULE_PATH)
     rules_dir_accessible = os.access(rules_dir, os.X_OK) if os.path.isdir(rules_dir) else True
+    pkla_dir_restricted = os.path.lexists(POLKIT_LOCALAUTHORITY_DIR) and not os.access(POLKIT_LOCALAUTHORITY_DIR, os.X_OK)
     has_resolved_rule = os.path.lexists(POLKIT_RESOLVED_RULE_PATH)
     has_nm_reload_rule = os.path.lexists(POLKIT_NM_RELOAD_RULE_PATH)
-    if not rules_dir_accessible:
-        if not has_resolved_rule and _pkcheck_allows_action("org.freedesktop.resolve1.flush-caches"):
+    has_resolved_pkla = os.path.lexists(POLKIT_RESOLVED_PKLA_PATH) if not pkla_dir_restricted else False
+    has_nm_reload_pkla = os.path.lexists(POLKIT_NM_RELOAD_PKLA_PATH) if not pkla_dir_restricted else False
+    if not rules_dir_accessible or pkla_dir_restricted:
+        if not (has_resolved_rule or has_resolved_pkla) and _pkcheck_allows_action("org.freedesktop.resolve1.flush-caches"):
             has_resolved_rule = True
-        if not has_nm_reload_rule and _pkcheck_allows_action("org.freedesktop.NetworkManager.reload"):
+        if not (has_nm_reload_rule or has_nm_reload_pkla) and _pkcheck_allows_action("org.freedesktop.NetworkManager.reload"):
             has_nm_reload_rule = True
     has_nm_conf = os.path.lexists(NM_CONNECTIVITY_CONF_PATH)
 
@@ -834,16 +967,22 @@ def inspect_elevated_permissions(base_dir=BASE_DIR):
         present_paths.append(POLKIT_RESOLVED_RULE_PATH)
     if has_nm_reload_rule:
         present_paths.append(POLKIT_NM_RELOAD_RULE_PATH)
+    if has_resolved_pkla:
+        present_paths.append(POLKIT_RESOLVED_PKLA_PATH)
+    if has_nm_reload_pkla:
+        present_paths.append(POLKIT_NM_RELOAD_PKLA_PATH)
     if has_nm_conf:
         present_paths.append(NM_CONNECTIVITY_CONF_PATH)
 
     return {
         "has_cap": has_cap,
         "cap_detail": cap_detail,
-        "has_resolved_rule": has_resolved_rule,
-        "has_nm_reload_rule": has_nm_reload_rule,
+        "has_resolved_rule": has_resolved_rule or has_resolved_pkla,
+        "has_nm_reload_rule": has_nm_reload_rule or has_nm_reload_pkla,
+        "has_resolved_pkla": has_resolved_pkla,
+        "has_nm_reload_pkla": has_nm_reload_pkla,
         "has_nm_conf": has_nm_conf,
-        "rules_dir_accessible": rules_dir_accessible,
+        "rules_dir_accessible": rules_dir_accessible and not pkla_dir_restricted,
         "present_paths": present_paths,
         "has_any": bool(present_paths),
     }

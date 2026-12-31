@@ -9,6 +9,7 @@ import re
 import secrets
 import socketserver
 import threading
+import time
 import urllib.parse
 
 from dekisugi_app.common.constants import BASE_DIR, WEB_PORT, log_app_error
@@ -32,6 +33,7 @@ from dekisugi_app.core.yaml_config import (
 
 WEB_TOKEN_COOKIE = "dekisugi_lan_token"
 MAX_POST_BODY_BYTES = 65536
+DEFAULT_SESSION_TTL_SEC = 1800
 
 _MORANDI_WEB_BASE_CSS = """
 * { box-sizing: border-box; }
@@ -365,7 +367,19 @@ class SubscriptionConfigHandler(http.server.BaseHTTPRequestHandler):
     def _expected_token(self):
         return str(getattr(self.server, "session_token", "") or "")
 
+    def _remaining_ttl_sec(self):
+        exp = getattr(self.server, "session_expires_at", None)
+        if exp is None:
+            return DEFAULT_SESSION_TTL_SEC
+        return int(max(0.0, float(exp) - time.monotonic()))
+
+    def _is_session_expired(self):
+        exp = getattr(self.server, "session_expires_at", None)
+        return exp is not None and time.monotonic() >= float(exp)
+
     def _token_matches(self, candidate):
+        if self._is_session_expired():
+            return False
         expected = self._expected_token()
         cand = str(candidate or "")
         return bool(expected and cand and secrets.compare_digest(cand, expected))
@@ -432,7 +446,7 @@ class SubscriptionConfigHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def _send_status_page(self, status, title_zh, title_en, desc_zh, desc_en):
+    def _send_status_page(self, status, title_zh, title_en, desc_zh, desc_en, extra_headers=None):
         body_html = f'''<!DOCTYPE html>
 <html>
 <head>
@@ -451,15 +465,19 @@ class SubscriptionConfigHandler(http.server.BaseHTTPRequestHandler):
     </div>
 </body>
 </html>'''
-        self._send_html(status, body_html)
+        self._send_html(status, body_html, extra_headers=extra_headers)
 
     def _send_forbidden(self):
+        extra = []
+        if self._is_session_expired():
+            extra.append(("Set-Cookie", f"{WEB_TOKEN_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"))
         self._send_status_page(
             403,
             "访问受限",
             "Access Denied",
             "请扫描游戏模式面板中的二维码打开此页面，或检查会话令牌是否已失效。",
             "Please scan the QR code shown in GameMode to open this page, or verify the session token.",
+            extra_headers=extra,
         )
 
     def read_urls(self):
@@ -540,7 +558,19 @@ class SubscriptionConfigHandler(http.server.BaseHTTPRequestHandler):
             return
 
         expected = self._expected_token()
-        token_q = urllib.parse.quote(expected, safe="")
+        query_tok = self._extract_query_token()
+        ttl = self._remaining_ttl_sec()
+        cookie_val = f"{WEB_TOKEN_COOKIE}={expected}; HttpOnly; SameSite=Strict; Path=/; Max-Age={ttl}"
+        if self._token_matches(query_tok):
+            # Redirect via 303 to scrub ?t= from the browser address bar, history, and Referer.
+            self.send_response(303)
+            self.send_header("Location", "/")
+            self.send_header("Content-Length", "0")
+            self._send_security_headers()
+            self.send_header("Set-Cookie", cookie_val)
+            self.end_headers()
+            return
+
         token_attr = html_lib.escape(expected, quote=True)
         urls = self.read_urls()
 
@@ -567,7 +597,7 @@ class SubscriptionConfigHandler(http.server.BaseHTTPRequestHandler):
             <span class="header-zh">增强模式订阅地址修改</span>
             <span class="header-en">Enhanced Mode Subscription URLs</span>
         </div>
-        <form method="POST" action="/?t={token_q}">
+        <form method="POST" action="/">
             <input type="hidden" name="t" value="{token_attr}">
             <input type="hidden" name="action" value="save_enhanced">
 
@@ -604,7 +634,7 @@ class SubscriptionConfigHandler(http.server.BaseHTTPRequestHandler):
             <span class="header-zh">原生模式地址拉取</span>
             <span class="header-en">Original Mode Subscription</span>
         </div>
-        <form method="POST" action="/?t={token_q}">
+        <form method="POST" action="/">
             <input type="hidden" name="t" value="{token_attr}">
             <input type="hidden" name="action" value="pull_native">
 
@@ -625,7 +655,6 @@ class SubscriptionConfigHandler(http.server.BaseHTTPRequestHandler):
     </div>
 </body>
 </html>'''
-        cookie_val = f"{WEB_TOKEN_COOKIE}={expected}; HttpOnly; SameSite=Strict; Path=/"
         self._send_html(200, body_html, extra_headers=[("Set-Cookie", cookie_val)])
 
     def do_POST(self):
@@ -774,7 +803,6 @@ class SubscriptionConfigHandler(http.server.BaseHTTPRequestHandler):
                 msg_en = "Failed to save!"
                 status_kind = "error"
 
-        token_q = urllib.parse.quote(self._expected_token(), safe="")
         msg_zh_cls = "msg-zh status-error" if status_kind == "error" else "msg-zh"
         body_html = f'''<!DOCTYPE html>
 <html>
@@ -789,7 +817,7 @@ class SubscriptionConfigHandler(http.server.BaseHTTPRequestHandler):
         <div class="status-icon" data-status="{status_kind}">{_build_status_badge_svg(status_kind)}</div>
         <div class="{msg_zh_cls}">{msg_zh}</div>
         <div class="msg-en with-btn">{msg_en}</div>
-        <a href="/?t={token_q}" class="back-btn">
+        <a href="/" class="back-btn">
             {_SVG_BTN_BACK}
             <span class="btn-txt">
                 <span class="back-zh">返回配置页面</span>
@@ -799,7 +827,9 @@ class SubscriptionConfigHandler(http.server.BaseHTTPRequestHandler):
     </div>
 </body>
 </html>'''
-        self._send_html(200, body_html)
+        ttl = self._remaining_ttl_sec()
+        cookie_val = f"{WEB_TOKEN_COOKIE}={self._expected_token()}; HttpOnly; SameSite=Strict; Path=/; Max-Age={ttl}"
+        self._send_html(200, body_html, extra_headers=[("Set-Cookie", cookie_val)])
 
 
 class _ReusableThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
@@ -810,12 +840,21 @@ class _ReusableThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTP
 class LanConfigWebServer:
     """Managed HTTP server for LAN QR subscription setup with explicit shutdown."""
 
-    def __init__(self, host="0.0.0.0", port=WEB_PORT, token=None, base_dir=None, on_config_applied=None):
+    def __init__(
+        self,
+        host="0.0.0.0",
+        port=WEB_PORT,
+        token=None,
+        base_dir=None,
+        on_config_applied=None,
+        session_ttl_sec=DEFAULT_SESSION_TTL_SEC,
+    ):
         self.host = host
         self.port = port
         self.token = generate_session_token() if token is None else str(token)
         self.base_dir = BASE_DIR if base_dir is None else base_dir
         self.on_config_applied = on_config_applied
+        self.session_ttl_sec = session_ttl_sec
         self.actual_port = port
         self._lock = threading.Lock()
         self._httpd = None
@@ -840,6 +879,11 @@ class LanConfigWebServer:
                 log_app_error("LanConfigWebServer.start", e)
                 return False
             httpd.session_token = self.token
+            httpd.session_expires_at = (
+                time.monotonic() + float(self.session_ttl_sec)
+                if self.session_ttl_sec is not None and float(self.session_ttl_sec) > 0
+                else None
+            )
             httpd.base_dir = self.base_dir
             httpd.on_config_applied = self.on_config_applied
             self.actual_port = httpd.server_address[1]
@@ -873,13 +917,21 @@ class LanConfigWebServer:
             thread.join(timeout=1.5)
 
 
-def start_web_server(token=None, host="0.0.0.0", port=WEB_PORT, base_dir=None, on_config_applied=None):
+def start_web_server(
+    token=None,
+    host="0.0.0.0",
+    port=WEB_PORT,
+    base_dir=None,
+    on_config_applied=None,
+    session_ttl_sec=DEFAULT_SESSION_TTL_SEC,
+):
     srv = LanConfigWebServer(
         host=host,
         port=port,
         token=token,
         base_dir=base_dir,
         on_config_applied=on_config_applied,
+        session_ttl_sec=session_ttl_sec,
     )
     if srv.start():
         return srv

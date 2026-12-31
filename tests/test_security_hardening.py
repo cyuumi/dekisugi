@@ -760,13 +760,11 @@ class TestSecurityHardening(unittest.TestCase):
             self.assertIn(path, revoke_script)
         self.assertIn("timeout 8 nmcli general reload", revoke_script)
 
-        # START_SH fallback also uses 0700 private dir, id -un, and minimal 5-action rule
+        # START_SH delegates TUN auth to the headless --auth-tun CLI (single source of truth)
         self.assertNotIn("wheel", constants.START_SH)
-        self.assertNotIn('indexOf("org.freedesktop.resolve1.")', constants.START_SH)
-        self.assertIn("chmod 0700", constants.START_SH)
-        self.assertIn('CUR_USER="$(id -un)"', constants.START_SH)
-        for act in system_linux.RESOLVED_ALLOWED_ACTIONS:
-            self.assertIn(f'"{act}"', constants.START_SH)
+        self.assertNotIn("polkit.addRule", constants.START_SH)
+        self.assertNotIn("mktemp -d", constants.START_SH)
+        self.assertIn('"$BASE_DIR/dekisugi.py" --auth-tun', constants.START_SH)
 
         # dashboard_mixin.py must be free of deprecated/unsafe pkexec patterns
         dash_path = os.path.join(REPO_ROOT, "dekisugi_app", "ui", "dashboard_mixin.py")
@@ -777,19 +775,24 @@ class TestSecurityHardening(unittest.TestCase):
         self.assertNotIn('os.environ.get("USER")', dash_src)
         self.assertNotIn("shell=True", dash_src)
 
-        # --revoke-permissions wired into both _HEADLESS_CLI_FLAGS sets
+        # --auth-tun and --revoke-permissions wired into both _HEADLESS_CLI_FLAGS sets
         entry_path = os.path.join(REPO_ROOT, "dekisugi.py")
         lifecycle_path = os.path.join(REPO_ROOT, "dekisugi_app", "core", "lifecycle.py")
         with open(entry_path, "r", encoding="utf-8") as f:
-            self.assertIn('"--revoke-permissions"', f.read())
+            entry_src = f.read()
+            self.assertIn('"--revoke-permissions"', entry_src)
+            self.assertIn('"--auth-tun"', entry_src)
         with open(lifecycle_path, "r", encoding="utf-8") as f:
-            self.assertIn('"--revoke-permissions"', f.read())
+            lc_src = f.read()
+            self.assertIn('"--revoke-permissions"', lc_src)
+            self.assertIn('"--auth-tun"', lc_src)
 
         # Headless import of lifecycle never leaks GTK, Cairo, or dekisugi_app.ui
         probe = (
             "import sys; "
             "import dekisugi_app.core.lifecycle as lc; "
             "assert '--revoke-permissions' in lc._HEADLESS_CLI_FLAGS; "
+            "assert '--auth-tun' in lc._HEADLESS_CLI_FLAGS; "
             "bad = [m for m in sys.modules if m == 'gi' or m.startswith('gi.') or m == 'cairo' or m.startswith('cairo.') or m.startswith('dekisugi_app.ui')]; "
             "assert not bad, f'Unexpected GUI imports: {bad}'"
         )
@@ -1313,6 +1316,138 @@ class TestSecurityHardening(unittest.TestCase):
         finally:
             srv.shutdown()
             srv.server_close()
+
+    def test_v102_pkla_gui_preflight_supply_chain_ui_and_gamepad(self):
+        import importlib.util
+        import struct
+        import types
+
+        # 1) Ubuntu 22.04 Polkit < 0.106 version parsing & .pkla generation/cleanup
+        self.assertEqual(system_linux.parse_polkit_version("pkaction version 0.105"), (0, 105))
+        self.assertEqual(system_linux.parse_polkit_version("pkaction version 124"), (124,))
+        self.assertEqual(system_linux.parse_polkit_version("unknown"), ())
+        pkla_res = system_linux.build_resolved_pkla_rule("deck")
+        self.assertIn("Identity=unix-user:deck", pkla_res)
+        for act in system_linux.RESOLVED_ALLOWED_ACTIONS:
+            self.assertIn(act, pkla_res)
+        pkla_nm = system_linux.build_nm_reload_pkla_rule("deck")
+        self.assertIn("Action=org.freedesktop.NetworkManager.reload", pkla_nm)
+        self.assertIn(system_linux.POLKIT_RESOLVED_PKLA_PATH, system_linux.build_tun_auth_script("deck", include_pkla=True))
+        self.assertNotIn(system_linux.POLKIT_RESOLVED_PKLA_PATH, system_linux.build_tun_auth_script("deck", include_pkla=False))
+        self.assertIn(system_linux.POLKIT_NM_RELOAD_PKLA_PATH, system_linux.build_portal_auth_script("deck", include_pkla=True))
+        self.assertNotIn(system_linux.POLKIT_NM_RELOAD_PKLA_PATH, system_linux.build_portal_auth_script("deck", include_pkla=False))
+        rev = system_linux.build_revoke_permissions_script()
+        self.assertIn(system_linux.POLKIT_RESOLVED_PKLA_PATH, rev)
+        self.assertIn(system_linux.POLKIT_NM_RELOAD_PKLA_PATH, rev)
+
+        # 2) GUI dependency preflight & distro commands
+        self.assertIn("python3-gi-cairo", constants.detect_distro_install_cmd("ID=ubuntu\nVERSION_ID=\"24.04\"\n"))
+        self.assertIn("dnf install", constants.detect_distro_install_cmd("ID=bazzite\n"))
+        self.assertIn("pacman -S", constants.detect_distro_install_cmd("ID=steamos\n"))
+        msg = constants.format_missing_gui_deps_message(["gi-cairo (python3-gi-cairo)"], "ID=ubuntu\n")
+        self.assertIn("python3-gi-cairo", msg)
+        self.assertIn("Missing GUI dependencies", msg)
+        with open(os.path.join(REPO_ROOT, "dekisugi.py"), "r", encoding="utf-8") as f:
+            entry_src = f.read()
+        self.assertLess(entry_src.index("_run_headless_cli(_argv)"), entry_src.index("check_gui_dependencies()"))
+
+        # 3) Supply-chain Fail-Closed & pinned Mihomo v1.19.34 hashes
+        pkg_path = os.path.join(REPO_ROOT, ".github", "scripts", "package_release.py")
+        spec = importlib.util.spec_from_file_location("dekisugi_pkg_rel", pkg_path)
+        pkg_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pkg_mod)
+        std_pin = pkg_mod.PINNED_MIHOMO_SHA256["v1.19.34"]["mihomo-linux-amd64-v1.19.34.gz"]
+        with open(os.path.join(REPO_ROOT, ".github", "workflows", "ci.yml"), "r", encoding="utf-8") as f:
+            self.assertIn(std_pin, f.read())
+        dl_dest = os.path.join(self.tmp, "asset.bin")
+        with self.assertRaises(RuntimeError):
+            pkg_mod._download_asset({"name": "x.gz", "browser_download_url": "https://example.invalid/x.gz"}, dl_dest)
+        with self.assertRaises(RuntimeError):
+            pkg_mod._download_asset(
+                {"name": "x.gz", "browser_download_url": "https://example.invalid/x.gz", "digest": "sha256:" + ("0" * 64)},
+                dl_dest,
+                pinned_sha256=std_pin,
+            )
+
+        # 4) UI bug regressions: @staticmethod, titlebar reset, switch set_state, runtime.yaml rebuild, systemd units
+        with open(os.path.join(REPO_ROOT, "dekisugi_app", "ui", "nodes_mixin.py"), "r", encoding="utf-8") as f:
+            nodes_src = f.read()
+        self.assertIn("@staticmethod\n    def _format_delay_text(delay_val):", nodes_src)
+        with open(os.path.join(REPO_ROOT, "dekisugi_app", "ui", "dialogs.py"), "r", encoding="utf-8") as f:
+            self.assertIn("def reset_titlebar_button_states(window):", f.read())
+        with open(os.path.join(REPO_ROOT, "dekisugi_app", "ui", "window.py"), "r", encoding="utf-8") as f:
+            win_src = f.read()
+        self.assertIn("reset_titlebar_button_states(self)", win_src)
+        self.assertIn("ensure_user_systemd_units(", win_src)
+        self.assertIn("gp.stop()", win_src)
+        with open(os.path.join(REPO_ROOT, "dekisugi_app", "ui", "dashboard_mixin.py"), "r", encoding="utf-8") as f:
+            dash_src = f.read()
+        self.assertIn("sw.set_state(val)", dash_src)
+        self.assertIn("ensure_runtime_config_for_base(active_yaml, self.base_dir)", dash_src)
+        self.assertIn("GLib.idle_add(_continue_enable)", dash_src)
+        self.assertIn("GLib.idle_add(_continue_portal)", dash_src)
+
+        fake_home = os.path.join(self.tmp, "home")
+        os.makedirs(fake_home, exist_ok=True)
+        with mock.patch.dict(os.environ, {"HOME": fake_home}), \
+             mock.patch.object(system_linux, "run_user_systemctl") as mock_sc:
+            self.assertTrue(system_linux.ensure_user_systemd_units(main_script="/opt/dk/dekisugi.py", python_exe="/usr/bin/python3"))
+            self.assertEqual(mock_sc.call_count, 1)
+            self.assertTrue(system_linux.ensure_user_systemd_units(main_script="/opt/dk/dekisugi.py", python_exe="/usr/bin/python3"))
+            self.assertEqual(mock_sc.call_count, 1)  # idempotent, no redundant reload
+
+        # 5) GamepadController reconnects after EOF and exits cleanly on stop()
+        from dekisugi_app.steam.gamepad import GamepadController
+
+        events = []
+        r1, w1 = os.pipe()
+        r2, w2 = os.pipe()
+        fake_dev1 = os.path.join(self.tmp, "js0")
+        fake_dev2 = os.path.join(self.tmp, "js1")
+        # Close w1 immediately to simulate Bluetooth disconnect EOF; send button 0 press on pipe 2
+        os.close(w1)
+        os.write(w2, struct.pack("IhBB", 0, 1, 0x01, 0))
+        os.close(w2)
+
+        gp = object.__new__(GamepadController)
+        gp.window = types.SimpleNamespace(trigger_confirm=lambda: events.append("confirm"), trigger_back=lambda: None, navigate_focus=lambda *_: None)
+        gp.running = True
+        gp.axis_state = {}
+        gp._last_btn_time = {}
+        gp._last_axis_time = 0.0
+        gp._hold_timer = None
+        gp._held_direction = None
+        gp._hold_start_time = 0.0
+        gp._hold_step_delay = 0.20
+
+        hits = {"n": 0}
+        def _fake_glob(_pat):
+            hits["n"] += 1
+            if hits["n"] == 1:
+                return [fake_dev1]
+            if hits["n"] == 2:
+                return [fake_dev2]
+            gp.running = False
+            return []
+
+        def _fake_open(path, _mode="rb", buffering=0):
+            fd = r1 if path == fake_dev1 else r2
+            return os.fdopen(fd, "rb", buffering=buffering)
+
+        fake_glib = types.SimpleNamespace(
+            idle_add=lambda fn, *args: (fn(*args) if callable(fn) else None) or False,
+            source_remove=lambda _id: True,
+        )
+        fake_gi = types.ModuleType("gi")
+        fake_repo = types.ModuleType("gi.repository")
+        fake_repo.GLib = fake_glib
+        with mock.patch.dict(sys.modules, {"gi": fake_gi, "gi.repository": fake_repo}), \
+             mock.patch("glob.glob", side_effect=_fake_glob), \
+             mock.patch("builtins.open", side_effect=_fake_open):
+            gp._poll_joystick(poll_interval=0.01, select_timeout=0.05)
+
+        self.assertGreaterEqual(hits["n"], 3)
+        self.assertEqual(events, ["confirm"])
 
 
 if __name__ == "__main__":

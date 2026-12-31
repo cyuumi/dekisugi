@@ -8,6 +8,14 @@ Check source hygiene and assemble triple-variant Linux release archives for Deki
 
 DEFAULT_MIHOMO_TAG = "v1.19.34"
 
+PINNED_MIHOMO_SHA256 = {
+    "v1.19.34": {
+        "mihomo-linux-amd64-v1.19.34.gz": "223fab877e5795ce780ba39902e5f0b1113c1256ae244a7160f1165e017e9ccc",
+        "mihomo-linux-amd64-compatible-v1.19.34.gz": "2763f5b414527f7baf6dc57e3f82f3ab561eedf34bfd7c2f2cde1f7e592efe06",
+        "mihomo-linux-arm64-v1.19.34.gz": "daaf78a6240a282cdfd75bcbf98fe321f6bd52765cc29e79f344191198f0b50f",
+    }
+}
+
 import argparse
 import ast
 import builtins
@@ -413,17 +421,25 @@ def _resolve_release(repo: str, tag: str = "") -> dict:
     return json.loads(_gh_request(api).decode("utf-8"))
 
 
-def _download_asset(asset: dict, dest_path: str) -> str:
+def _download_asset(asset: dict, dest_path: str, pinned_sha256: str = "") -> str:
+    name = str(asset.get("name") or "")
+    digest = str(asset.get("digest") or "").strip().lower()
+    m = re.fullmatch(r"sha256:([0-9a-f]{64})", digest)
+    if not m:
+        raise RuntimeError(f"Missing or invalid official SHA-256 digest for {name}: {digest!r}")
+    expected = m.group(1)
+    pinned = str(pinned_sha256 or "").strip().lower()
+    if pinned and expected != pinned:
+        raise RuntimeError(
+            f"Pinned SHA-256 anchor mismatch for {name}: pinned={pinned}, api_digest={expected}"
+        )
     url = asset["browser_download_url"]
     data = _gh_request(url, accept="application/octet-stream")
     with open(dest_path, "wb") as f:
         f.write(data)
     actual = _sha256_file(dest_path)
-    digest = str(asset.get("digest") or "").strip()
-    if digest.startswith("sha256:"):
-        expected = digest.split(":", 1)[1].lower()
-        if actual != expected:
-            raise RuntimeError(f"SHA-256 mismatch for {asset['name']}: expected {expected}, got {actual}")
+    if actual != expected:
+        raise RuntimeError(f"SHA-256 mismatch for {name}: expected {expected}, got {actual}")
     return actual
 
 
@@ -537,9 +553,10 @@ def package_releases(root: str, version: str, mihomo_tag: str, zashboard_tag: st
         geoip_f = os.path.join(dl, "geoip.metadb")
         geosite_f = os.path.join(dl, "GeoSite.dat")
 
-        m_std_sha = _download_asset(m_std_asset, m_std_gz)
-        m_cmp_sha = _download_asset(m_cmp_asset, m_cmp_gz)
-        m_arm64_sha = _download_asset(m_arm64_asset, m_arm64_gz)
+        pinned_map = PINNED_MIHOMO_SHA256.get(m_tag, {})
+        m_std_sha = _download_asset(m_std_asset, m_std_gz, pinned_sha256=pinned_map.get(m_std_asset["name"], ""))
+        m_cmp_sha = _download_asset(m_cmp_asset, m_cmp_gz, pinned_sha256=pinned_map.get(m_cmp_asset["name"], ""))
+        m_arm64_sha = _download_asset(m_arm64_asset, m_arm64_gz, pinned_sha256=pinned_map.get(m_arm64_asset["name"], ""))
         z_sha = _download_asset(z_asset, z_zip)
         geoip_sha = _download_asset(geoip_asset, geoip_f)
         geosite_sha = _download_asset(geosite_asset, geosite_f)
@@ -631,7 +648,7 @@ def package_releases(root: str, version: str, mihomo_tag: str, zashboard_tag: st
 def main():
     parser = argparse.ArgumentParser(description="Dekisugi Linux release hygiene check & packager")
     parser.add_argument("--check-only", action="store_true", help="Run hygiene/leak/syntax checks only")
-    parser.add_argument("--version", default="v1.0.1")
+    parser.add_argument("--version", default="v1.0.2")
     parser.add_argument("--mihomo-tag", default=DEFAULT_MIHOMO_TAG)
     parser.add_argument("--zashboard-tag", default="")
     parser.add_argument("--geo-tag", default="latest")

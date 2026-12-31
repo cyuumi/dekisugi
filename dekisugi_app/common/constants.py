@@ -8,6 +8,7 @@ import shutil
 import socket
 import ssl
 import subprocess
+import sys
 import threading
 import time
 import traceback
@@ -28,7 +29,79 @@ def _configure_glibc_allocator():
         pass
 
 
-APP_VERSION = "v1.0.1"
+APP_VERSION = "v1.0.2"
+
+
+def detect_distro_install_cmd(os_release_text=None):
+    """Return a concise distro-appropriate package install command for GTK3/Cairo/AppIndicator."""
+    if os_release_text is None:
+        try:
+            with open("/etc/os-release", "r", encoding="utf-8") as f:
+                os_release_text = f.read()
+        except OSError:
+            os_release_text = ""
+    low = (os_release_text or "").lower()
+    if any(tok in low for tok in ("id=ubuntu", "id=debian", "id=linuxmint", "id=pop", "id_like=debian", "ubuntu", "debian")):
+        return "sudo apt update && sudo apt install -y python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1"
+    if any(tok in low for tok in ("id=fedora", "id=bazzite", "id=rhel", "fedora", "bazzite")):
+        return "sudo dnf install -y python3-gobject gtk3 python3-cairo libayatana-appindicator-gtk3"
+    if any(tok in low for tok in ("id=arch", "id=steamos", "arch", "steamos")):
+        return "sudo pacman -S --needed python-gobject gtk3 python-cairo libayatana-appindicator"
+    return "Install: PyGObject (gi), GTK 3 introspection, pycairo + gi-cairo bindings (and optional Ayatana AppIndicator3)"
+
+
+def check_gui_dependencies():
+    """Verify GTK3 and PyGObject foreign Cairo bindings are importable without crashing on draw."""
+    missing = []
+    try:
+        import gi
+    except Exception:
+        return False, ["gi (PyGObject)", "gtk3 (gir1.2-gtk-3.0)", "gi-cairo (python3-gi-cairo)"]
+    try:
+        gi.require_version("Gtk", "3.0")
+        from gi.repository import GLib, Gdk, Gtk  # noqa: F401
+    except Exception:
+        missing.append("gtk3 (gir1.2-gtk-3.0)")
+    try:
+        import cairo  # noqa: F401
+        if hasattr(gi, "require_foreign"):
+            gi.require_foreign("cairo")
+    except Exception:
+        missing.append("gi-cairo (python3-gi-cairo)")
+    return len(missing) == 0, missing
+
+
+def format_missing_gui_deps_message(missing_items, os_release_text=None):
+    """Build bilingual error text instructing users how to install missing GUI packages."""
+    items = ", ".join(missing_items or [])
+    cmd = detect_distro_install_cmd(os_release_text)
+    return (
+        f"缺少图形界面运行依赖：{items}\n"
+        "请先执行以下命令安装后重新启动：\n"
+        f"  {cmd}\n\n"
+        f"Missing GUI dependencies: {items}\n"
+        "Please install them and relaunch:\n"
+        f"  {cmd}"
+    )
+
+
+def notify_missing_gui_deps_and_exit(missing_items):
+    """Print missing-dependency guidance, show a desktop dialog when possible, and exit 1."""
+    msg = format_missing_gui_deps_message(missing_items)
+    print(msg, file=sys.stderr)
+    for cmd in (
+        ["zenity", "--error", "--title=Dekisugi", f"--text={msg}"],
+        ["kdialog", "--error", msg],
+        ["notify-send", "Dekisugi", msg],
+    ):
+        tool = shutil.which(cmd[0])
+        if tool:
+            try:
+                subprocess.run([tool] + cmd[1:], timeout=15, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                break
+            except Exception:
+                pass
+    sys.exit(1)
 
 
 CAPTIVE_PORTAL_IGNORE_HOSTS = [
@@ -321,57 +394,7 @@ if [ "$TUN_STATUS" = "true" ]; then
             exit 1
         fi
         
-        CUR_USER="$(id -un)"
-        if [[ ! "$CUR_USER" =~ ^[a-z_][a-z0-9_.-]{0,31}$ ]]; then
-            echo "❌ TUN 授权失败：当前用户名不合法"
-            exit 1
-        fi
-        HELPER_PARENT=""
-        if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR" ] && [ -O "$XDG_RUNTIME_DIR" ]; then
-            HELPER_PARENT="$XDG_RUNTIME_DIR"
-        fi
-        if [ -n "$HELPER_PARENT" ]; then
-            HELPER_DIR=$(mktemp -d "$HELPER_PARENT/dekisugi_tun_XXXXXX")
-        else
-            HELPER_DIR=$(mktemp -d /tmp/dekisugi_tun_XXXXXX)
-        fi
-        chmod 0700 "$HELPER_DIR"
-        HELPER="$HELPER_DIR/helper.sh"
-        cat > "$HELPER" << 'EOFHELPER'
-#!/bin/bash
-set -euo pipefail
-export PATH="/usr/sbin:/sbin:/usr/bin:/bin:${PATH:-}"
-BIN="${1:-}"
-TARGET_USER="${2:-}"
-if [ -z "$BIN" ] || [ ! -f "$BIN" ]; then
-    echo "Invalid mihomo binary path" >&2
-    exit 2
-fi
-if [[ ! "$TARGET_USER" =~ ^[a-z_][a-z0-9_.-]{0,31}$ ]]; then
-    echo "Invalid target user" >&2
-    exit 2
-fi
-setcap cap_net_admin,cap_net_bind_service=+ep "$BIN"
-mkdir -p /etc/polkit-1/rules.d
-cat > /etc/polkit-1/rules.d/99-dekisugi-resolved.rules << EOFRULE
-polkit.addRule(function(action, subject) {
-    var allowed = [
-        "org.freedesktop.resolve1.flush-caches",
-        "org.freedesktop.resolve1.set-dns-servers",
-        "org.freedesktop.resolve1.set-domains",
-        "org.freedesktop.resolve1.set-default-route",
-        "org.freedesktop.resolve1.revert"
-    ];
-    if (subject.user == "${TARGET_USER}" && allowed.indexOf(action.id) >= 0) {
-        return polkit.Result.YES;
-    }
-});
-EOFRULE
-chmod 0644 /etc/polkit-1/rules.d/99-dekisugi-resolved.rules
-EOFHELPER
-        chmod 0700 "$HELPER"
-        pkexec bash "$HELPER" "$BIN_PATH" "$CUR_USER" || true
-        rm -rf "$HELPER_DIR"
+        "$(command -v python3 || echo /usr/bin/python3)" "$BASE_DIR/dekisugi.py" --auth-tun || true
         # 验证授权是否成功
         if ! getcap "$BIN_PATH" | grep -q 'cap_net_admin'; then
             echo "❌ TUN 授权失败或被取消，无法启动 TUN 模式"

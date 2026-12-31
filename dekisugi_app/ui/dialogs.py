@@ -177,6 +177,30 @@ def set_dekisugi_titlebar_text(window, text):
         lbl.set_text(text or "")
 
 
+def reset_titlebar_button_states(window):
+    """Clear stuck GTK3 PRELIGHT/ACTIVE state and restore default close icon after hide/map."""
+    if window is None:
+        return False
+    stuck_flags = Gtk.StateFlags.PRELIGHT | Gtk.StateFlags.ACTIVE | Gtk.StateFlags.FOCUSED
+    for attr in ("_titlebar_btn_close", "_titlebar_btn_min", "_titlebar_btn_max"):
+        btn = getattr(window, attr, None)
+        if btn is None:
+            continue
+        try:
+            if btn.get_sensitive():
+                btn.set_sensitive(False)
+                btn.set_sensitive(True)
+            btn.unset_state_flags(stuck_flags)
+            img_close = getattr(btn, "_img_close", None)
+            surf_norm = getattr(btn, "_surf_close_norm", None)
+            if img_close is not None and surf_norm is not None:
+                img_close.set_from_surface(surf_norm)
+            btn.queue_draw()
+        except Exception:
+            pass
+    return False
+
+
 def build_dekisugi_titlebar(window, title, show_minimize=False, show_maximize=False, show_close=True, on_close=None):
     """Build custom HeaderBar with edge-flush SVG window control buttons."""
     hb = Gtk.HeaderBar()
@@ -234,6 +258,7 @@ def build_dekisugi_titlebar(window, title, show_minimize=False, show_maximize=Fa
         )
 
         def _handle_close(_btn):
+            reset_titlebar_button_states(window)
             if on_close is not None:
                 on_close()
             elif isinstance(window, Gtk.Dialog):
